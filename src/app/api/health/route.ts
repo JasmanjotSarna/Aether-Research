@@ -1,12 +1,14 @@
-import { envKeys, healthSnapshot } from "@/lib/config";
+import { envKeys, healthSnapshot, resolveKeys } from "@/lib/config";
 import { validatedProviders } from "@/lib/llm/models";
+import { clientIp, peekResearchRate, rateLimitPerHour } from "@/lib/http/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<Response> {
-  const base = healthSnapshot();
-  const keys = envKeys();
+export async function GET(request: Request): Promise<Response> {
+  const keys = resolveKeys(request.headers);
+  const base = healthSnapshot(keys);
+  const quota = peekResearchRate(clientIp(request.headers));
 
   let body = base;
   if (keys.groq || keys.openrouter) {
@@ -24,11 +26,19 @@ export async function GET(): Promise<Response> {
             : {}),
           notes: validation.summary.notes,
         },
+        limits: { researchPerHour: rateLimitPerHour(), remaining: quota.remaining },
       };
     } catch {
       // A health check must never fail because validation failed; the base
       // snapshot still reports which keys are configured.
     }
+  }
+
+  if (!body.limits) {
+    body = {
+      ...body,
+      limits: { researchPerHour: rateLimitPerHour(), remaining: quota.remaining },
+    };
   }
 
   return Response.json(body, {

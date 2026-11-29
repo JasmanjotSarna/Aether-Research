@@ -79,7 +79,7 @@ export const ProposalCard: React.FC<ProposalCardProps> = ({
       initial={{ opacity: 0, scale: 0.98, y: 10 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={SPRING_SMOOTH}
-      className="w-full max-w-3xl mx-auto p-5 sm:p-7 rounded-[26px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-5"
+      className="w-full max-w-3xl mx-auto p-4 sm:p-7 rounded-[22px] sm:rounded-[26px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-4 sm:space-y-5"
     >
       {/* Header */}
       <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">

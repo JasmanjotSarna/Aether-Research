@@ -7,7 +7,7 @@ import React from 'react';
 export const RefractionFilter: React.FC = () => {
   return (
     <svg
-      className="pointer-events-none fixed -top-[9999px] -left-[9999px] h-0 w-0 opacity-0"
+      className="pointer-events-none fixed top-0 left-0 h-0 w-0 opacity-0 overflow-hidden"
       aria-hidden="true"
       focusable="false"
     >

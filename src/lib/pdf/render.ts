@@ -20,6 +20,8 @@ import {
 import type { CitationStyle, PdfRequest, Source } from "../contract";
 import { checkCitations } from "../quality";
 import { contentPages } from "../research/synthesis";
+import { COMPACT_MAX_PAGES } from "./layout";
+import { inspectPdf, withinRenderedTolerance, type PdfInspection } from "./inspect";
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
@@ -287,6 +289,7 @@ class ReportPdf {
   private readonly links = new Map<PDFPage, PDFRef[]>();
   private readonly scale: number;
   private readonly citationStyle: CitationStyle;
+  private readonly compact: boolean;
   private page: PDFPage;
   private y = PAGE_HEIGHT - MARGIN;
   private sectionNumber = 0;
@@ -298,13 +301,15 @@ class ReportPdf {
     fonts: FontSet,
     firstPage: PDFPage,
     scale = 1,
-    citationStyle: CitationStyle = "numbered"
+    citationStyle: CitationStyle = "numbered",
+    compact = false
   ) {
     this.doc = doc;
     this.fonts = fonts;
     this.page = firstPage;
     this.scale = scale;
     this.citationStyle = citationStyle;
+    this.compact = compact;
   }
 
   /** Scale a base font size or spacing by the page-targeting factor. */
@@ -312,7 +317,10 @@ class ReportPdf {
     return value * this.scale;
   }
 
-  static async create(request: PdfRequest, scale = 1): Promise<ReportPdf> {
+  static async create(
+    request: PdfRequest,
+    options: { scale?: number; compact?: boolean } = {}
+  ): Promise<ReportPdf> {
     const doc = await PDFDocument.create();
     const fonts: FontSet = {
       regular: await doc.embedFont(StandardFonts.Helvetica),
@@ -321,14 +329,26 @@ class ReportPdf {
       boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
       mono: await doc.embedFont(StandardFonts.Courier),
     };
+    const compact = options.compact === true;
     const first = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    const writer = new ReportPdf(doc, fonts, first, scale, request.citationStyle ?? "numbered");
+    const writer = new ReportPdf(
+      doc,
+      fonts,
+      first,
+      options.scale ?? 1,
+      request.citationStyle ?? "numbered",
+      compact
+    );
     for (const source of request.sources) {
       const url = safeHttpUrl(source.url);
       if (url) writer.urls.set(source.id, url);
     }
-    writer.cover(request);
-    writer.addContentPage();
+    if (compact) {
+      writer.compactHeader(request);
+    } else {
+      writer.cover(request);
+      writer.addContentPage();
+    }
     return writer;
   }
 
@@ -782,6 +802,63 @@ class ReportPdf {
     }
   }
 
+  /**
+   * Compact first page for short briefs: no separate cover, a small masthead
+   * and the paper title in the top band, then body content immediately.
+   */
+  private compactHeader(request: PdfRequest): void {
+    const page = this.page;
+    page.drawRectangle({
+      x: 0,
+      y: PAGE_HEIGHT - 8,
+      width: PAGE_WIDTH,
+      height: 8,
+      color: ACCENT,
+    });
+    page.drawText("AETHER RESEARCH", {
+      x: MARGIN,
+      y: PAGE_HEIGHT - 30,
+      size: 8,
+      font: this.fonts.bold,
+      color: ACCENT,
+    });
+    const title = clamp(stripInlineMarkers(request.title || "Research report"), 220);
+    const titleLines = wrapPlainText(title, this.fonts.bold, 17, CONTENT_WIDTH);
+    let titleY = PAGE_HEIGHT - 50;
+    for (const line of titleLines.slice(0, 2)) {
+      page.drawText(line, {
+        x: MARGIN,
+        y: titleY,
+        size: 17,
+        font: this.fonts.bold,
+        color: INK,
+      });
+      titleY -= 21;
+    }
+    page.drawLine({
+      start: { x: MARGIN, y: titleY - 2 },
+      end: { x: MARGIN + CONTENT_WIDTH, y: titleY - 2 },
+      thickness: 0.5,
+      color: RULE,
+    });
+    const date = new Date().toISOString().slice(0, 10);
+    const meta = [
+      `Generated: ${date}`,
+      `Sources: ${request.sources.length}`,
+      request.pages ? `Target: ${request.pages} pages` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    page.drawText(meta, {
+      x: MARGIN,
+      y: titleY - 14,
+      size: 7.5,
+      font: this.fonts.regular,
+      color: MUTED,
+    });
+    this.y = titleY - 30;
+  }
+
   private cover(request: PdfRequest): void {
     const page = this.page;
     page.drawRectangle({
@@ -919,6 +996,11 @@ class ReportPdf {
         flush();
         const level = Math.min(3, Math.max(1, heading[1]?.length ?? 1)) as 1 | 2 | 3;
         const headingText = heading[2] ?? "";
+        // The compact first page already carries the paper title.
+        if (level === 1 && this.compact) {
+          index += 1;
+          continue;
+        }
         this.heading(headingText, level);
         abstractPending = level === 2 && /^abstract\b/i.test(stripInlineMarkers(headingText).trim());
         index += 1;
@@ -995,6 +1077,29 @@ class ReportPdf {
       return;
     }
 
+    if (this.compact) {
+      // Short briefs use a dense one-entry-per-line list so references and the
+      // research log cannot consume the whole page budget.
+      const size = this.s(7.8);
+      const lineHeight = this.s(10);
+      for (const [index, source] of sources.entries()) {
+        const url = safeHttpUrl(source.url);
+        const year = sourceYear(source.publishedAt);
+        const title = clamp(stripInlineMarkers(source.title), 150);
+        this.drawRich(
+          [
+            { text: `${index + 1}. `, bold: true },
+            { text: `[${source.id}] `, citation: true, ...(url ? { link: url } : {}) },
+            { text: title, bold: true },
+            { text: ` - ${source.domain}, ${year}.` },
+          ],
+          { size, lineHeight }
+        );
+      }
+      this.y -= 4;
+      return;
+    }
+
     const size = this.s(9.5);
     const lineHeight = this.s(12.5);
     const metaSize = this.s(8);
@@ -1067,6 +1172,25 @@ class ReportPdf {
   /** Appendix: an auditable trail derived from the paper, not invented. */
   private researchLog(request: PdfRequest): void {
     this.heading("Research log", 2);
+    if (this.compact) {
+      const queries = extractQueries(request.markdown);
+      const providers = extractProviderResults(request.markdown);
+      const cited = citedSourceIds(request.markdown, request.sources);
+      const quality = checkCitations(request.markdown, request.sources);
+      const queryLine = queries.length
+        ? `Queries: ${queries.slice(0, 8).join("; ")}${queries.length > 8 ? `; +${queries.length - 8} more` : ""}.`
+        : "The paper did not record its search queries.";
+      const providerLine = providers.length
+        ? `Providers: ${providers.slice(0, 6).join("; ")}.`
+        : "The paper did not record provider-by-provider counts.";
+      const sourceLine = `${request.sources.length} source${
+        request.sources.length === 1 ? "" : "s"
+      } retrieved; ${cited.size} cited. Quality ${quality.score}/10 from the deterministic citation audit.`;
+      for (const line of [queryLine, providerLine, sourceLine]) {
+        this.paragraph(line);
+      }
+      return;
+    }
     this.paragraph(
       "Audit trail for this run, derived from the paper and its structured source list. It records what the search layer actually did."
     );
@@ -1176,23 +1300,33 @@ export interface RenderedPdf {
   contentPages: number;
   /** True when the physical page count is within ±1 of the requested target. */
   onTarget: boolean;
+  /** What the finished bytes actually contain. */
+  inspection: PdfInspection;
 }
 
 /**
  * Render at the real typography. The page count is whatever the content needs:
  * this renderer never shrinks or stretches type to pretend a short paper meets
- * a page target. `contentPages` is the honest measure of prose delivered.
+ * a page target. `contentPages` is the honest measure of prose delivered and
+ * `inspection` reports the real pages, text, sections and references.
  */
 export async function renderReportPdfWithMeta(request: PdfRequest): Promise<RenderedPdf> {
-  const writer = await ReportPdf.create(request, 1);
+  const compact =
+    request.pages !== undefined && request.pages > 0 && request.pages <= COMPACT_MAX_PAGES;
+  const writer = await ReportPdf.create(request, {
+    scale: compact ? 0.9 : 1,
+    compact,
+  });
   const bytes = await writer.build(request);
   const content = Math.round(contentPages(request.markdown) * 10) / 10;
   const target = request.pages;
+  const inspection = await inspectPdf(bytes, request);
   return {
     bytes,
     pages: writer.pageCount,
     contentPages: content,
-    onTarget: target === undefined ? true : Math.abs(writer.pageCount - target) <= 1,
+    onTarget: withinRenderedTolerance(writer.pageCount, target),
+    inspection,
   };
 }
 

@@ -52,7 +52,7 @@ export const StreamingPaperView: React.FC<StreamingPaperViewProps> = ({
   });
 
   return (
-    <div className="w-full p-6 sm:p-10 md:p-12 rounded-[28px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-6">
+    <div className="w-full p-4 sm:p-8 md:p-12 rounded-[22px] sm:rounded-[28px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-6">
       {/* Live Writing Masthead */}
       <div className="text-center pb-6 border-b border-[var(--border-subtle)] space-y-3">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold text-[#0A84FF] bg-[#0A84FF]/10 mb-1">
@@ -115,8 +115,8 @@ export const StreamingPaperView: React.FC<StreamingPaperViewProps> = ({
               return <li className="my-1.5">{processChildren(children)}</li>;
             },
             table: ({ children }) => (
-              <div className="my-6 overflow-x-auto rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 shadow-xs">
-                <table className="w-full text-left text-sm border-collapse">{children}</table>
+              <div className="my-6 overflow-x-auto rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 shadow-xs overscroll-contain">
+                <table className="w-full min-w-[460px] text-left text-sm border-collapse">{children}</table>
               </div>
             ),
             blockquote: ({ children }) => (

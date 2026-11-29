@@ -38,9 +38,15 @@ test.describe('Chat Bugs & Conversational Continuity', () => {
     // Give scroll container a brief moment to settle
     await page.waitForTimeout(600);
 
-    // Assert the view is kept at the bottom (last message is in viewport)
-    const lastBubble = userBubbles.last();
-    await expect(lastBubble).toBeInViewport();
+    // The newest assistant reply follows the last user bubble, so the reliable
+    // signal for "kept at the bottom" is the scroll-end anchor, not the last
+    // user bubble (which is intentionally above the assistant's answer).
+    await expect(page.getByTestId('conversation-end')).toBeInViewport();
+    const distanceFromBottom = await page.getByTestId('conversation-scroll').evaluate((el) => {
+      const scroller = el as HTMLElement;
+      return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    });
+    expect(distanceFromBottom).toBeLessThan(160);
   });
 
   test('2. sending while a run is streaming aborts it and appends the new message at the end', async ({ page }) => {

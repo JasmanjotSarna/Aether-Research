@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { HealthResponse } from '@/lib/contract';
-import { X, Key, ShieldCheck, Activity, Check, ExternalLink, Palette, Database } from 'lucide-react';
+import { X, Key, Activity, Check, ExternalLink, Palette, Database } from 'lucide-react';
 import { ThemeSegmentedControl } from '@/components/ui/ThemeToggle';
 
 interface SettingsModalProps {
@@ -16,7 +16,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [tavilyKey, setTavilyKey] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [isLoadingHealth, setIsLoadingHealth] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  // Esc key listener & body scroll locking
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [isOpen, onClose]);
+
+  // Fetch live health telemetry, respecting local BYOK headers
+  const fetchHealth = () => {
+    const customHeaders: Record<string, string> = {};
+    if (typeof window !== 'undefined') {
+      const openrouter = localStorage.getItem('aether_openrouter_key');
+      const groq = localStorage.getItem('aether_groq_key');
+      const tavily = localStorage.getItem('aether_tavily_key');
+      if (openrouter) customHeaders['x-openrouter-key'] = openrouter;
+      if (groq) customHeaders['x-groq-key'] = groq;
+      if (tavily) customHeaders['x-tavily-key'] = tavily;
+    }
+
+    fetch('/api/health', { headers: customHeaders })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setHealth(data);
+      })
+      .catch(() => {
+        setHealth({
+          llm: { groq: false, openrouter: false },
+          search: { tavily: false, keyless: true },
+          model: 'none (no LLM key)',
+        });
+      });
+  };
 
   // Load stored keys from localStorage
   useEffect(() => {
@@ -24,23 +70,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       setOpenrouterKey(localStorage.getItem('aether_openrouter_key') || '');
       setGroqKey(localStorage.getItem('aether_groq_key') || '');
       setTavilyKey(localStorage.getItem('aether_tavily_key') || '');
-
-      // Check /api/health
-      setIsLoadingHealth(true);
-      fetch('/api/health')
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data) setHealth(data);
-        })
-        .catch(() => {
-          // Fallback mock health for offline
-          setHealth({
-            llm: { groq: true, openrouter: false },
-            search: { tavily: true, keyless: true },
-            model: 'llama-3.3-70b-versatile',
-          });
-        })
-        .finally(() => setIsLoadingHealth(false));
+      fetchHealth();
     }
   }, [isOpen]);
 
@@ -66,6 +96,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       localStorage.removeItem('aether_tavily_key');
     }
 
+    fetchHealth();
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
@@ -74,24 +105,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg p-6 rounded-[28px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-5 max-h-[90vh] overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Workspace Settings"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {/* Full-screen sheet on phones (<sm), centered glass dialog on tablets & desktop (sm+) */}
+      <div
+        ref={modalRef}
+        className="relative w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:max-w-lg p-5 sm:p-6 rounded-none sm:rounded-[28px] glass-thick border-t sm:border border-[var(--glass-border)] shadow-glass-thick space-y-5 overflow-y-auto pt-safe pb-safe"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-full bg-[#0A84FF]/15 text-[#0A84FF]">
+            <div className="p-2 rounded-full bg-[#0A84FF]/15 text-[#0A84FF] shrink-0">
               <Key size={16} />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-[var(--text-primary)]">Workspace Settings</h3>
-              <p className="text-xs text-[var(--text-secondary)]">Appearance, Local Storage & API Keys</p>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-[var(--text-primary)] truncate">
+                Workspace Settings
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] truncate">
+                Appearance, Local Storage & API Keys
+              </p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            className="touch-target p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            aria-label="Close settings"
           >
             <X size={18} />
           </button>
@@ -99,7 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
         {/* 1. Theme Control (Appearance) */}
         <div className="p-4 rounded-[18px] glass border border-[var(--glass-border)] space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <Palette size={15} className="text-[#0A84FF]" />
               <span className="text-xs font-bold text-[var(--text-primary)]">Theme Appearance</span>
@@ -121,9 +169,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         </div>
 
         {/* 3. Live Engine Status Banner */}
-        <div className="p-3.5 rounded-[16px] glass border border-[var(--glass-border)] shadow-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-[16px] glass border border-[var(--glass-border)] shadow-xs flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2.5">
-            <Activity size={16} className="text-[#30D158]" />
+            <Activity
+              size={16}
+              className={health?.llm?.groq || health?.llm?.openrouter ? 'text-[#30D158]' : 'text-[#FF9F0A]'}
+            />
             <div>
               <span className="text-xs font-bold text-[var(--text-primary)] block">
                 Engine Telemetry
@@ -131,16 +182,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               <span className="text-[11px] text-[var(--text-secondary)]">
                 Active Provider:{' '}
                 <span className="font-semibold text-[#0A84FF]">
-                  {health?.model || 'llama-3.3-70b-versatile'}
+                  {health?.llm?.groq
+                    ? `Groq (${health.model})`
+                    : health?.llm?.openrouter
+                    ? `OpenRouter (${health.model})`
+                    : 'Keyless (Add free Groq/OpenRouter key below)'}
+                </span>
+                <span className="block text-[10px] text-[var(--text-tertiary)] mt-0.5">
+                  Search: {health?.search?.tavily ? 'Tavily + Keyless Academic' : 'Keyless (Wikipedia, arXiv, OpenAlex)'}
                 </span>
               </span>
             </div>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#30D158] bg-[#30D158]/10 px-2.5 py-1 rounded-full">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
-            Active
-          </span>
+          {health?.llm?.groq || health?.llm?.openrouter ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#30D158] bg-[#30D158]/10 px-2.5 py-1 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
+              Connected
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#FF9F0A] bg-[#FF9F0A]/10 px-2.5 py-1 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FF9F0A]" />
+              Keyless
+            </span>
+          )}
         </div>
 
         {/* 4. API Keys Form */}
@@ -168,7 +233,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               value={openrouterKey}
               onChange={(e) => setOpenrouterKey(e.target.value)}
               placeholder="sk-or-v1-..."
-              className="w-full bg-[var(--bg-input)] px-3 py-2 rounded-[12px] text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
+              className="w-full bg-[var(--bg-input)] px-3 py-2.5 rounded-[12px] text-base sm:text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
             />
           </div>
 
@@ -191,7 +256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               value={groqKey}
               onChange={(e) => setGroqKey(e.target.value)}
               placeholder="gsk_..."
-              className="w-full bg-[var(--bg-input)] px-3 py-2 rounded-[12px] text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
+              className="w-full bg-[var(--bg-input)] px-3 py-2.5 rounded-[12px] text-base sm:text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
             />
           </div>
 
@@ -214,23 +279,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               value={tavilyKey}
               onChange={(e) => setTavilyKey(e.target.value)}
               placeholder="tvly-..."
-              className="w-full bg-[var(--bg-input)] px-3 py-2 rounded-[12px] text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
+              className="w-full bg-[var(--bg-input)] px-3 py-2.5 rounded-[12px] text-base sm:text-xs text-[var(--text-primary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[#0A84FF]/25"
             />
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)] pb-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              className="touch-target px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
             >
               Cancel
             </button>
 
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-gradient-to-r from-[#0A84FF] to-[#5E5CE6] text-white shadow-apple-btn hover:opacity-95 transition-all active:scale-95"
+              className="touch-target inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-gradient-to-r from-[#0A84FF] to-[#5E5CE6] text-white shadow-apple-btn hover:opacity-95 transition-all active:scale-95"
             >
               {savedSuccess ? (
                 <>

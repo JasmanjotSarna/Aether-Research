@@ -79,6 +79,20 @@ export interface ResearchSpec {
   exclude?: string[];
   /** e.g. "last 3 years", "2010–2020", "current". */
   timeRange?: string;
+  /** Explicit body word count. Overrides the 450-words/page display heuristic. */
+  wordCount?: number;
+  /** e.g. "literature review", "white paper", "case study". */
+  documentType?: string;
+  /** How much analysis the reader expects. */
+  depth?: "overview" | "standard" | "deep";
+  /** Named sections the user explicitly asked for. */
+  requiredSections?: string[];
+  /** Questions the paper must answer. */
+  objectives?: string[];
+  /** Free-form writing instructions preserved verbatim. */
+  instructions?: string;
+  /** e.g. "comparison table", "executive summary". */
+  formatting?: string;
   outline: { heading: string; pages: number }[];
 }
 
@@ -119,13 +133,14 @@ export interface ReportPayload {
   /** 1 for the first version. Older clients omit it. */
   version?: number;
   /**
-   * Total exported A4 pages, including the cover, reference list and research
-   * log. Kept for backward compatibility with older clients.
+   * Actual physical pages in the exported PDF, measured from the rendered
+   * document (cover, body, references and research log). Kept for backward
+   * compatibility with older clients; new runs set it from the real PDF.
    */
   pagesEstimated?: number;
-  /** Content pages of synthesised prose (~450 words/page), excluding extras. */
+  /** Physical pages actually delivered by the rendered PDF. */
   pagesDelivered?: number;
-  /** Target content pages the brief asked for. */
+  /** Total pages the approved brief asked for. */
   pagesRequested?: number;
   changes?: string[];
   quality?: ReportQuality;
@@ -148,6 +163,8 @@ export interface AgentRequest {
   spec?: ResearchSpec | null;
   /** Structured answers from the clarify card (preferred over free text). */
   answers?: ClarifyAnswer[];
+  /** Structured client action (e.g. approving a proposed research blueprint). */
+  action?: 'approve' | 'clarify' | 'message';
 }
 
 export interface ReportQuality {
@@ -238,14 +255,20 @@ export type AgentEventBody =
       title: string;
       markdown: string;
       sources: Source[];
-      /** Deterministic estimate of the exported A4 page count. */
+      /** Actual physical pages in the rendered PDF. */
       pagesEstimated: number;
-      /** Content pages of synthesised prose actually delivered. */
+      /** Physical pages actually delivered by the rendered PDF. */
       pagesDelivered: number;
-      /** Content pages the approved brief asked for. */
+      /** Total pages the approved brief asked for. */
       pagesRequested: number;
       /** Short descriptions of what changed versus the previous version. */
       changes?: string[];
+      /**
+       * Provider identities that actually returned text for this report. The
+       * Methodology section is rewritten from this same list, so clients can
+       * verify it rather than trusting the prose.
+       */
+      providers?: string[];
       quality: ReportQuality;
       /** Exactly three suggested follow-up questions. */
       followups: string[];
@@ -279,6 +302,12 @@ export interface HealthResponse {
     groq?: HealthModelCheck;
     openrouter?: HealthModelCheck;
     notes: string[];
+  };
+  /** Runtime guardrails, safe to expose. */
+  limits?: {
+    researchPerHour: number;
+    /** Runs left for the calling IP in the current window. */
+    remaining?: number;
   };
 }
 

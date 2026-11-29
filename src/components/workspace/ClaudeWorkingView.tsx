@@ -321,10 +321,10 @@ export const ClaudeWorkingView: React.FC<ClaudeWorkingViewProps> = ({
                       >
                         <div
                           onClick={() => setExpandedToolId(isToolExpanded ? null : tool.id)}
-                          className="flex items-center justify-between p-2.5 px-3 cursor-pointer select-none"
+                          className="flex items-center justify-between p-2.5 px-3 cursor-pointer select-none min-w-0 gap-2"
                         >
-                          <div className="flex items-center gap-2 truncate">
-                            {meta.icon}
+                          <div className="flex items-center gap-2 truncate min-w-0 flex-1">
+                            <span className="shrink-0">{meta.icon}</span>
                             <span className="font-semibold text-[var(--text-primary)] truncate">
                               {meta.title}
                             </span>

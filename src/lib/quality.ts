@@ -22,8 +22,13 @@ export interface CitationCheck extends ReportQuality {
 }
 
 export interface CitationCheckOptions {
-  /** Content pages the approved brief asked for. */
+  /** Total pages the approved brief asked for. */
   pagesRequested?: number;
+  /**
+   * Actual physical pages measured from the rendered PDF. When present it
+   * overrides the 450-words/page content estimate for scoring.
+   */
+  pagesDelivered?: number;
   /** Research topic, used to reject off-topic citations. */
   topic?: string;
 }
@@ -115,7 +120,10 @@ export function checkCitations(
   );
   const missingSections = REQUIRED_SECTIONS.filter((section) => !hasSection(markdown, section));
 
-  const pagesDelivered = Math.round(contentPages(markdown) * 10) / 10;
+  const pagesDelivered =
+    options.pagesDelivered !== undefined
+      ? Math.round(options.pagesDelivered * 10) / 10
+      : Math.round(contentPages(markdown) * 10) / 10;
   const duplicates = findDuplicateSentences(markdown);
   const repeatedSentences = duplicates.length;
   const offTopic = offTopicCitedSources(markdown, sources, options.topic);
@@ -171,11 +179,15 @@ export function checkCitations(
     const gap = options.pagesRequested - pagesDelivered;
     if (gap > 1) {
       notes.push(
-        `Page target not met: about ${pagesDelivered} content pages against ${options.pagesRequested} requested.`
+        `Page target not met: the rendered PDF is ${pagesDelivered} pages against ${options.pagesRequested} requested.`
+      );
+    } else if (gap < -1) {
+      notes.push(
+        `Page target exceeded: the rendered PDF is ${pagesDelivered} pages against ${options.pagesRequested} requested.`
       );
     } else {
       notes.push(
-        `Page target met: about ${pagesDelivered} content pages against ${options.pagesRequested} requested.`
+        `Page target met: the rendered PDF is ${pagesDelivered} pages against ${options.pagesRequested} requested.`
       );
     }
   }

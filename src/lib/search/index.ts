@@ -270,7 +270,7 @@ export function normalizeUrlKey(raw: string): string | null {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
-    let path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = url.pathname.replace(/\/+$/, "") || "/";
     const params = Array.from(url.searchParams.entries())
       .filter(
         ([key]) =>

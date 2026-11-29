@@ -92,14 +92,15 @@ export const IntroAnimation: React.FC<{ onComplete?: () => void }> = ({ onComple
           onClick={finishIntro}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--bg-base)]/50 backdrop-blur-lg cursor-pointer select-none"
         >
-          {/* Skip Pill Button */}
+          {/* Skip Pill Button (Accessible Minimum 44x44px Touch Target) */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               finishIntro();
             }}
-            className="absolute top-6 right-6 px-4 py-1.5 rounded-full text-xs font-semibold glass border border-[var(--glass-border)] text-[var(--text-primary)] hover:bg-white/10 transition-all flex items-center gap-1.5 shadow-md"
+            className="absolute top-4 right-4 sm:top-6 sm:right-6 px-4 py-2.5 rounded-full text-xs font-semibold glass border border-[var(--glass-border)] text-[var(--text-primary)] hover:bg-white/10 transition-all flex items-center gap-1.5 shadow-md touch-target z-20"
+            aria-label="Skip introductory animation"
           >
             <span>Skip</span>
             <span className="text-[10px] opacity-70">Esc</span>

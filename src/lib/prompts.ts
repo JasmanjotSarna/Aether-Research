@@ -98,12 +98,17 @@ function runStatsBlock(stats?: RunStats): string {
 }
 
 /** The approved brief, included in every writer/editor prompt. */
-function specBlock(spec?: ResearchSpec): string {
+function specBlock(spec?: ResearchSpec, bodyWords?: number): string {
   if (!spec) return "";
-  const words = Math.round(spec.pages * 450);
+  const explicitWordCount = spec.wordCount !== undefined && bodyWords === undefined;
+  const words = bodyWords ?? spec.wordCount ?? Math.round(spec.pages * 450);
   return [
     "APPROVED BRIEF (follow it exactly):",
-    `- Target length: ${spec.pages} A4 pages (~${words} words)`,
+    `- Document type: ${spec.documentType ?? "research paper"}`,
+    `- Target length: ${spec.pages} A4 pages total, about ${words} body words${
+      explicitWordCount ? " (explicit word count)" : ""
+    }`,
+    `- Depth: ${spec.depth ?? "standard"}`,
     `- Audience: ${spec.audience}`,
     `- Purpose: ${spec.purpose}`,
     `- Tone: ${spec.tone}`,
@@ -111,6 +116,10 @@ function specBlock(spec?: ResearchSpec): string {
     `- Inline citations are always [S#]; the exported reference list uses ${spec.citationStyle} style.`,
     spec.focus ? `- Required focus: ${spec.focus}` : "",
     spec.mustInclude?.length ? `- Must cover: ${spec.mustInclude.join(" | ")}` : "",
+    spec.requiredSections?.length ? `- Required sections: ${spec.requiredSections.join(" | ")}` : "",
+    spec.objectives?.length ? `- Objectives: ${spec.objectives.join(" | ")}` : "",
+    spec.instructions ? `- User instructions: ${spec.instructions}` : "",
+    spec.formatting ? `- Formatting: ${spec.formatting}` : "",
     spec.exclude?.length ? `- Exclude: ${spec.exclude.join(" | ")}` : "",
     spec.timeRange ? `- Time range: ${spec.timeRange}` : "",
     spec.outline.length
@@ -124,7 +133,8 @@ function specBlock(spec?: ResearchSpec): string {
 }
 
 function targetWords(spec: ResearchSpec | undefined, mode: Mode | undefined): number {
-  return spec ? Math.max(250, Math.round(spec.pages * 450)) : modeConfig(mode).reportWords;
+  if (!spec) return modeConfig(mode).reportWords;
+  return Math.max(250, Math.round(spec.wordCount ?? spec.pages * 450));
 }
 
 export function buildPlannerMessages(input: PlanPromptInput): ChatMessage[] {
@@ -200,10 +210,12 @@ export interface WriterInput {
   comparison: boolean;
   runStats?: RunStats;
   spec?: ResearchSpec;
+  /** Physical-PDF body word target, overriding the 450-words/page display value. */
+  wordTarget?: number;
 }
 
 export function buildWriterMessages(provider: LLMProvider, input: WriterInput): ChatMessage[] {
-  const words = targetWords(input.spec, input.mode);
+  const words = input.wordTarget ?? targetWords(input.spec, input.mode);
   const system = [
     "You are Aether, a senior research writer producing cited academic papers from supplied sources.",
     "You write analytically and plainly. You never pad, never repeat the prompt, and never fabricate.",
@@ -219,7 +231,7 @@ export function buildWriterMessages(provider: LLMProvider, input: WriterInput): 
       ? `Write for ${input.spec.audience}; purpose: ${input.spec.purpose}; tone: ${input.spec.tone}; language: ${input.spec.language}.`
       : "Write for an intelligent general reader.",
     "",
-    specBlock(input.spec),
+    specBlock(input.spec, input.wordTarget),
     "",
     ...CITATION_RULES,
   ]
@@ -333,8 +345,13 @@ export const PAPER_SECTIONS: PaperSection[] = [
 ];
 
 /** Word budget for one section of a paper with `pages` A4 content pages. */
-export function sectionWordBudget(pages: number, section: PaperSection): number {
-  return Math.max(90, Math.round(Math.max(1, pages) * 450 * section.weight));
+export function sectionWordBudget(
+  pages: number,
+  section: PaperSection,
+  bodyWords?: number
+): number {
+  const total = bodyWords ?? Math.max(1, pages) * 450;
+  return Math.max(90, Math.round(total * section.weight));
 }
 
 export function buildSectionMessages(
@@ -362,7 +379,7 @@ export function buildSectionMessages(
       ? "A comparison was requested; discuss both sides on accuracy, cost, latency, data freshness, hallucination risk, maintenance, privacy and best use case when the evidence allows."
       : "",
     "",
-    specBlock(input.spec),
+    specBlock(input.spec, input.wordTarget),
     "",
     ...CITATION_RULES,
   ]

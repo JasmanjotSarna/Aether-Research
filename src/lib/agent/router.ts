@@ -32,6 +32,8 @@ export interface RouteInput {
   spec?: ResearchSpec | null;
   /** Structured answers from the clarify card. */
   answers?: ClarifyAnswer[];
+  /** Structured client action (e.g. "approve" when accepting a proposal). */
+  action?: 'approve' | 'clarify' | 'message';
 }
 
 export interface ClarifyPayload {
@@ -235,8 +237,8 @@ export function routeRequest(input: RouteInput): RouteResult {
   // No finished report yet.
   if (input.spec) {
     // The client sends the spec that is currently on the proposal card. If the
-    // user approves it, run; otherwise treat the message as a revision.
-    if (isApproval(text)) {
+    // user approves it (via action: "approve" or text confirmation), run; otherwise treat the message as a revision.
+    if (input.action === "approve" || isApproval(text)) {
       return { intent: "research", topic: input.spec.topic, autoApprove: true };
     }
     return {

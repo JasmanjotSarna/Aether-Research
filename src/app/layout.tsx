@@ -33,7 +33,7 @@ export const viewport: Viewport = {
   ],
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({
@@ -51,6 +51,17 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[var(--bg-base)] text-[var(--text-primary)] selection:bg-[#0A84FF]/25 selection:text-[#0A84FF] relative overflow-x-hidden">
+        {/* Permanent Red Demo Banner when Mock Mode is active */}
+        {process.env.NEXT_PUBLIC_MOCK === '1' && (
+          <aside
+            data-testid="mock-banner"
+            role="alert"
+            className="fixed top-0 left-0 right-0 z-[9999] bg-[#FF453A] text-white text-xs font-black tracking-widest uppercase py-1.5 px-4 text-center shadow-md select-none"
+          >
+            DEMO DATA — not real research
+          </aside>
+        )}
+
         {/* Liquid Glass Ambient Mesh Orbs */}
         <MeshBackground />
 

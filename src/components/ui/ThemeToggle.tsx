@@ -39,7 +39,7 @@ export const QuickThemeToggle: React.FC<{ className?: string }> = ({ className =
       onClick={handleClick}
       aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
       title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-      className={`w-8 h-8 rounded-full flex items-center justify-center glass-thin text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/10 active:scale-95 transition-all glass-sheen ${className}`}
+      className={`touch-target w-9 h-9 rounded-full flex items-center justify-center glass-thin text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/10 active:scale-95 transition-all glass-sheen ${className}`}
     >
       {isDark ? (
         <Sun size={15} className="text-[#FF9F0A] animate-in fade-in zoom-in duration-200" />

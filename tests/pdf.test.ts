@@ -195,7 +195,10 @@ describe("PDF renderer", () => {
       })
     );
     expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toMatch(/Invalid request/i);
+    const body = (await response.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(body.error.code).toBe("invalid_request");
+    expect(body.error.message).toMatch(/Invalid request/i);
   });
 });

@@ -7,6 +7,7 @@
  */
 
 import type { AgentEvent, AgentEventBody, AgentEventMeta } from "./contract";
+import { redactSecrets } from "./errors";
 
 export const SSE_HEADERS: Record<string, string> = {
   "Content-Type": "text/event-stream; charset=utf-8",
@@ -92,9 +93,14 @@ export function createSSEStream(
         await run(emit, abort.signal);
       } catch (error) {
         if (!abort.signal.aborted) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(`[sse] run failed: ${redactSecrets(message).slice(0, 800)}`);
+          if (error instanceof Error && error.stack) {
+            console.error(`[sse] stack: ${redactSecrets(error.stack).slice(0, 2000)}`);
+          }
           emit({
             type: "error",
-            message: error instanceof Error ? error.message : "Unexpected error",
+            message,
             recoverable: true,
           });
         }

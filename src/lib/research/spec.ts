@@ -51,6 +51,10 @@ export const CITATION_STYLES: CitationStyle[] = ["numbered", "apa", "ieee"];
 
 export interface PromptInference {
   pages?: number;
+  /** Explicit body word count, independent of the 450-words/page heuristic. */
+  wordCount?: number;
+  documentType?: string;
+  depth?: "overview" | "standard" | "deep";
   audience?: string;
   purpose?: string;
   tone?: string;
@@ -58,6 +62,10 @@ export interface PromptInference {
   language?: string;
   focus?: string;
   mustInclude: string[];
+  requiredSections?: string[];
+  objectives?: string[];
+  instructions?: string;
+  formatting?: string;
   exclude: string[];
   timeRange?: string;
   /** True when the wording suggests a deep run. */
@@ -162,6 +170,70 @@ function parsePages(text: string): number | undefined {
   return undefined;
 }
 
+/**
+ * Explicit word counts ("about 3,000 words", "2k words"). The user is asking
+ * for body prose, so the value is kept separate from the page target instead
+ * of being silently rounded into the 450-words/page display heuristic.
+ */
+export function requestedWordCount(text: string): number | undefined {
+  const plain = text.match(/(\d{1,2}(?:[,.]\d{3})+|\d{2,6})\s*(?:-\s*)?words?\b/i);
+  if (plain?.[1]) {
+    const value = Number(plain[1].replace(/[,.]/g, ""));
+    if (Number.isFinite(value) && value >= 100) return Math.round(value);
+  }
+  const compact = text.match(/\b(\d+(?:\.\d+)?)\s*k\s*(?:words?)?\b/i);
+  if (compact?.[1]) {
+    const value = Number(compact[1]) * 1000;
+    if (Number.isFinite(value) && value >= 100) return Math.round(value);
+  }
+  return undefined;
+}
+
+function parseDocumentType(text: string): string | undefined {
+  const patterns: Array<[RegExp, string]> = [
+    [/\bliterature\s+review\b/i, "literature review"],
+    [/\bsystematic\s+review\b/i, "systematic review"],
+    [/\bwhite\s*paper\b/i, "white paper"],
+    [/\bcase\s+study\b/i, "case study"],
+    [/\bpolicy\s+brief\b/i, "policy brief"],
+    [/\bexecutive\s+(?:brief|summary)\b/i, "executive brief"],
+    [/\btechnical\s+brief\b/i, "technical brief"],
+    [/\bessay\b/i, "essay"],
+    [/\bresearch\s+paper\b/i, "research paper"],
+    [/\breport\b/i, "research report"],
+    [/\bbrief\b/i, "brief"],
+  ];
+  for (const [pattern, value] of patterns) {
+    if (pattern.test(text)) return value;
+  }
+  return undefined;
+}
+
+function parseDepth(text: string): "overview" | "standard" | "deep" | undefined {
+  if (/\b(?:overview|survey|primer|introduction\s+to)\b/i.test(text)) return "overview";
+  if (/\b(?:deep[\s-]?dive|in[\s-]?depth|comprehensive|exhaustive|detailed)\b/i.test(text)) return "deep";
+  if (/\b(?:concise|short|brief)\b/i.test(text)) return "standard";
+  return undefined;
+}
+
+function parseFormatting(text: string): string | undefined {
+  const items: string[] = [];
+  if (/\bcomparison\s+table\b/i.test(text)) items.push("comparison table");
+  if (/\bexecutive\s+summary\b/i.test(text)) items.push("executive summary");
+  if (/\bbullet\s+points?\b/i.test(text)) items.push("bullet points");
+  if (/\b(?:charts?|figures?|diagrams?)\b/i.test(text)) items.push("figures where evidence supports them");
+  return items.length ? items.join(", ") : undefined;
+}
+
+/** Explicit writing instructions, preserved verbatim for the writer prompt. */
+function parseInstructions(text: string): string | undefined {
+  const labelled = text.match(
+    /\b(?:instructions?|guidelines?|requirements?|notes?)\s*[:\-]\s*([^\n]{6,600})/i
+  );
+  if (labelled?.[1]) return cleanPhrase(labelled[1], 600);
+  return undefined;
+}
+
 /** Exact option labels offered when a page request exceeds the free tier. */
 export const PAGE_FEASIBILITY_OPTIONS = [
   "~15 pages comprehensive",
@@ -200,8 +272,7 @@ export function pageChoice(text: string): PageChoice | undefined {
   if (/\b(?:outline|volumes?|volume\s+by\s+volume)\b/i.test(text)) return "outline";
   if (/\b(?:executive|4[\s-]*pages?|four[\s-]*pages?)\b/i.test(text)) return "executive";
   if (
-    /\b(?:~\s*)?15[\s-]*pages?\b/i.test(text) ||
-    /\bfifteen[\s-]*pages?\b/i.test(text) ||
+    /\b(?:~?\s*15|fifteen|twenty|~?\s*20)[-\s]*pages?\b/i.test(text) ||
     /\bcomprehensive\b/i.test(text)
   ) {
     return "comprehensive";
@@ -226,7 +297,7 @@ export function applyPageChoice(spec: ResearchSpec, choice: PageChoice): Researc
     audience = "executives";
     purpose = "decision briefing";
   } else {
-    pages = Math.min(FREE_TIER_MAX_PAGES, 15);
+    pages = 15;
     mode = "deep";
   }
 
@@ -236,6 +307,9 @@ export function applyPageChoice(spec: ResearchSpec, choice: PageChoice): Researc
     mode,
     audience,
     purpose,
+    depth: mode === "deep" ? "deep" : spec.depth,
+    // The chosen page count replaces any stale word-count-derived target.
+    wordCount: undefined,
     outline: outlineForPages(pages, spec.mustInclude ?? []),
   };
 }
@@ -368,8 +442,17 @@ export function inferFromText(text: string): PromptInference {
     text,
     /\b(?:exclude|do\s+not\s+(?:include|cover)|without|avoid)\s+([^.;\n]{3,160})/gi
   );
+  const requiredSections = parseList(
+    text,
+    /\b(?:sections?\s+(?:on|about|called|titled)|with\s+sections?\s+(?:on|about))\s+([^.;\n]{3,160})/gi
+  ).slice(0, 8);
+  const objectives = parseList(
+    text,
+    /\b(?:objectives?|goals?|aims?)\s*(?:is|are|:)?\s*(?:to\s+)?([^.;\n]{6,160})/gi
+  ).slice(0, 5);
   const focus = parseFocus(text);
   const pages = parsePages(text);
+  const wordCount = requestedWordCount(text);
   const deep = /\b(?:in[\s-]?depth|comprehensive|detailed|deep[\s-]?dive|extensive|thorough)\b/i.test(
     lower
   );
@@ -377,6 +460,9 @@ export function inferFromText(text: string): PromptInference {
 
   return {
     pages,
+    ...(wordCount !== undefined ? { wordCount } : {}),
+    documentType: parseDocumentType(text),
+    depth: parseDepth(text),
     audience: parseAudience(text),
     purpose: parsePurpose(text),
     tone: parseTone(text),
@@ -384,6 +470,10 @@ export function inferFromText(text: string): PromptInference {
     language: parseLanguage(text),
     focus: focus && focus.length >= 3 ? focus : undefined,
     mustInclude,
+    ...(requiredSections.length ? { requiredSections } : {}),
+    ...(objectives.length ? { objectives } : {}),
+    ...(parseFormatting(text) ? { formatting: parseFormatting(text) } : {}),
+    ...(parseInstructions(text) ? { instructions: parseInstructions(text) } : {}),
     exclude,
     timeRange: parseTimeRange(text),
     deep,
@@ -398,6 +488,9 @@ function mergeInference(...parts: PromptInference[]): PromptInference {
   };
   for (const part of parts) {
     result.pages ??= part.pages;
+    result.wordCount ??= part.wordCount;
+    result.documentType ??= part.documentType;
+    result.depth ??= part.depth;
     result.audience ??= part.audience;
     result.purpose ??= part.purpose;
     result.tone ??= part.tone;
@@ -405,6 +498,8 @@ function mergeInference(...parts: PromptInference[]): PromptInference {
     result.language ??= part.language;
     result.focus ??= part.focus;
     result.timeRange ??= part.timeRange;
+    result.instructions ??= part.instructions;
+    result.formatting ??= part.formatting;
     result.deep ||= part.deep ?? false;
     result.quick ||= part.quick ?? false;
     for (const item of part.mustInclude) {
@@ -413,9 +508,19 @@ function mergeInference(...parts: PromptInference[]): PromptInference {
     for (const item of part.exclude) {
       if (!result.exclude.includes(item)) result.exclude.push(item);
     }
+    for (const item of part.requiredSections ?? []) {
+      result.requiredSections ??= [];
+      if (!result.requiredSections.includes(item)) result.requiredSections.push(item);
+    }
+    for (const item of part.objectives ?? []) {
+      result.objectives ??= [];
+      if (!result.objectives.includes(item)) result.objectives.push(item);
+    }
   }
   result.mustInclude = result.mustInclude.slice(0, 8);
   result.exclude = result.exclude.slice(0, 8);
+  if (result.requiredSections) result.requiredSections = result.requiredSections.slice(0, 8);
+  if (result.objectives) result.objectives = result.objectives.slice(0, 5);
   return result;
 }
 
@@ -469,6 +574,14 @@ export interface BuildSpecOptions {
   pages?: number;
 }
 
+function defaultDocumentType(purpose: string | undefined, mode: Mode): string {
+  if (purpose === "literature review") return "literature review";
+  if (purpose === "decision briefing") return "brief";
+  if (purpose === "explainer") return "explainer";
+  if (mode === "quick") return "brief";
+  return "research paper";
+}
+
 /** Build a complete spec from a topic, optional mode and everything inferred. */
 export function buildSpec(
   topic: string,
@@ -477,24 +590,45 @@ export function buildSpec(
 ): ResearchSpec {
   const cleanTopic = cleanPhrase(topic || "Untitled research", 300);
   const mode = modeFromInference(options.mode, inference);
-  const pages = clampPages(options.pages ?? inference.pages ?? DEFAULT_PAGES[mode]);
+  // An explicit page target always wins. An explicit word count is converted to
+  // pages only when no page target exists, so neither silently overwrites the
+  // other.
+  const pages = clampPages(
+    options.pages ??
+      inference.pages ??
+      (inference.wordCount !== undefined
+        ? Math.max(MIN_PAGES, Math.ceil(inference.wordCount / WORDS_PER_PAGE))
+        : DEFAULT_PAGES[mode])
+  );
   const focus = inference.focus;
   const mustInclude = inference.mustInclude.slice(0, 8);
+  const requiredSections = (inference.requiredSections ?? []).slice(0, 8);
+  const objectives = (inference.objectives ?? []).slice(0, 5);
+  const depth =
+    inference.depth ?? (mode === "deep" ? "deep" : mode === "quick" ? "overview" : "standard");
+  const purpose = inference.purpose ?? (mode === "deep" ? "in-depth research briefing" : "research briefing");
 
   return {
     topic: cleanTopic,
     mode,
     pages,
     audience: inference.audience ?? "general readers",
-    purpose: inference.purpose ?? (mode === "deep" ? "in-depth research briefing" : "research briefing"),
+    purpose,
     tone: inference.tone ?? (mode === "deep" ? "academic" : "neutral, analytical"),
     citationStyle: inference.citationStyle ?? "numbered",
     language: inference.language ?? "English",
+    documentType: inference.documentType ?? defaultDocumentType(purpose, mode),
+    depth,
+    ...(inference.wordCount !== undefined ? { wordCount: inference.wordCount } : {}),
     ...(focus ? { focus } : {}),
     ...(mustInclude.length ? { mustInclude } : {}),
+    ...(requiredSections.length ? { requiredSections } : {}),
+    ...(objectives.length ? { objectives } : {}),
+    ...(inference.instructions ? { instructions: cleanPhrase(inference.instructions, 600) } : {}),
+    ...(inference.formatting ? { formatting: inference.formatting } : {}),
     ...(inference.exclude.length ? { exclude: inference.exclude.slice(0, 8) } : {}),
     ...(inference.timeRange ? { timeRange: inference.timeRange } : {}),
-    outline: outlineForPages(pages, mustInclude),
+    outline: outlineForPages(pages, [...mustInclude, ...requiredSections]),
   };
 }
 
@@ -624,18 +758,25 @@ export function clarifyIntro(text: string): string {
 }
 
 export function wordBudgetForSpec(spec: ResearchSpec): number {
+  if (spec.wordCount !== undefined && Number.isFinite(spec.wordCount) && spec.wordCount >= 100) {
+    return Math.max(250, Math.round(spec.wordCount));
+  }
   return Math.max(250, Math.round(clampPages(spec.pages) * WORDS_PER_PAGE));
 }
 
 /** A short human summary for the proposal card. */
 export function specSummary(spec: ResearchSpec): string {
   const parts = [
-    `${spec.pages}-page ${spec.mode} paper for ${spec.audience}`,
+    `${spec.pages}-page ${spec.documentType ?? spec.mode} for ${spec.audience}`,
     spec.purpose,
     `${spec.citationStyle} citations`,
     spec.language !== "English" ? spec.language : "",
-    `≈${wordBudgetForSpec(spec).toLocaleString("en-US")} words`,
+    spec.wordCount !== undefined
+      ? `≈${wordBudgetForSpec(spec).toLocaleString("en-US")} words requested`
+      : `≈${wordBudgetForSpec(spec).toLocaleString("en-US")} words`,
     spec.focus ? `focus: ${spec.focus}` : "",
+    spec.requiredSections?.length ? `sections: ${spec.requiredSections.join(", ")}` : "",
+    spec.formatting ? spec.formatting : "",
   ].filter(Boolean);
   const outline = spec.outline
     .map((entry) => `${entry.heading} (${entry.pages}p)`)
@@ -660,21 +801,56 @@ export function normalizeSpec(input: ResearchSpec): ResearchSpec {
           }))
       : [];
   const outline =
-    cleanedOutline.length > 0 ? redistribute(cleanedOutline, pages) : outlineForPages(pages);
+    cleanedOutline.length > 0
+      ? redistribute(cleanedOutline, pages)
+      : outlineForPages(pages, [
+          ...(Array.isArray(input.mustInclude) ? input.mustInclude : []),
+          ...(Array.isArray(input.requiredSections) ? input.requiredSections : []),
+        ]);
+
+  const purpose = cleanPhrase(input.purpose || "research briefing", 80);
+  const depth =
+    input.depth === "overview" || input.depth === "deep" || input.depth === "standard"
+      ? input.depth
+      : mode === "deep"
+        ? "deep"
+        : mode === "quick"
+          ? "overview"
+          : "standard";
+  const wordCount =
+    Number.isFinite(input.wordCount) && (input.wordCount ?? 0) >= 100
+      ? Math.min(Math.round(input.wordCount as number), MAX_PAGES * WORDS_PER_PAGE * 2)
+      : undefined;
 
   return {
     topic: cleanPhrase(input.topic || "Untitled research", 300),
     mode,
     pages,
     audience: cleanPhrase(input.audience || "general readers", 80),
-    purpose: cleanPhrase(input.purpose || "research briefing", 80),
+    purpose,
     tone: cleanPhrase(input.tone || "neutral, analytical", 60),
     citationStyle,
     language: cleanPhrase(input.language || "English", 40),
+    documentType: cleanPhrase(input.documentType || defaultDocumentType(purpose, mode), 60),
+    depth,
+    ...(wordCount !== undefined ? { wordCount } : {}),
     ...(input.focus ? { focus: cleanPhrase(input.focus, 200) } : {}),
     ...(Array.isArray(input.mustInclude) && input.mustInclude.length
       ? { mustInclude: input.mustInclude.map((item) => cleanPhrase(item, 90)).filter(Boolean).slice(0, 8) }
       : {}),
+    ...(Array.isArray(input.requiredSections) && input.requiredSections.length
+      ? {
+          requiredSections: input.requiredSections
+            .map((item) => cleanPhrase(item, 90))
+            .filter(Boolean)
+            .slice(0, 8),
+        }
+      : {}),
+    ...(Array.isArray(input.objectives) && input.objectives.length
+      ? { objectives: input.objectives.map((item) => cleanPhrase(item, 160)).filter(Boolean).slice(0, 5) }
+      : {}),
+    ...(input.instructions ? { instructions: cleanPhrase(input.instructions, 600) } : {}),
+    ...(input.formatting ? { formatting: cleanPhrase(input.formatting, 160) } : {}),
     ...(Array.isArray(input.exclude) && input.exclude.length
       ? { exclude: input.exclude.map((item) => cleanPhrase(item, 90)).filter(Boolean).slice(0, 8) }
       : {}),
@@ -714,20 +890,39 @@ export function applyProposalEdit(instruction: string, current: ResearchSpec): P
   // Pages.
   const pages = parsePages(instruction);
   if (pages !== undefined && pages !== spec.pages) {
-    spec = { ...spec, pages, outline: redistribute(spec.outline, pages) };
+    spec = { ...spec, pages, wordCount: undefined, outline: redistribute(spec.outline, pages) };
     changes.push(`target length is now ${pages} page${pages === 1 ? "" : "s"}`);
   } else if (/\b(?:shorter|reduce|trim|cut\s+it\s+down)\b/i.test(lower)) {
     const next = clampPages(Math.max(MIN_PAGES, spec.pages - 2));
     if (next !== spec.pages) {
-      spec = { ...spec, pages: next, outline: redistribute(spec.outline, next) };
+      spec = { ...spec, pages: next, wordCount: undefined, outline: redistribute(spec.outline, next) };
       changes.push(`shortened to ${next} pages`);
     }
   } else if (/\b(?:longer|expand|extend|more\s+detail)\b/i.test(lower)) {
     const next = clampPages(Math.min(MAX_PAGES, spec.pages + 2));
     if (next !== spec.pages) {
-      spec = { ...spec, pages: next, outline: redistribute(spec.outline, next) };
+      spec = { ...spec, pages: next, wordCount: undefined, outline: redistribute(spec.outline, next) };
       changes.push(`expanded to ${next} pages`);
     }
+  }
+
+  // Explicit body word count, kept separate from the page target.
+  const wordCount = requestedWordCount(instruction);
+  if (wordCount !== undefined && wordCount !== spec.wordCount) {
+    spec = { ...spec, wordCount };
+    changes.push(`target is now about ${wordCount.toLocaleString("en-US")} words`);
+  }
+
+  // Document type and depth.
+  const documentType = parseDocumentType(instruction);
+  if (documentType && documentType !== spec.documentType) {
+    spec = { ...spec, documentType };
+    changes.push(`document type is now ${documentType}`);
+  }
+  const depth = parseDepth(instruction);
+  if (depth && depth !== spec.depth) {
+    spec = { ...spec, depth };
+    changes.push(`depth is now ${depth}`);
   }
 
   // Mode.
@@ -946,6 +1141,42 @@ export function applyAnswerToSpec(instruction: string, current: ResearchSpec): P
       spec = { ...spec, mustInclude: merged };
       push(`must cover: ${inference.mustInclude.join(", ")}`);
     }
+  }
+
+  // Structured requirements inferred from a free-text answer.
+  if (inference.wordCount !== undefined && inference.wordCount !== spec.wordCount) {
+    spec = { ...spec, wordCount: inference.wordCount };
+    push(`target is now about ${inference.wordCount.toLocaleString("en-US")} words`);
+  }
+  if (inference.documentType && inference.documentType !== spec.documentType) {
+    spec = { ...spec, documentType: inference.documentType };
+    push(`document type is now ${inference.documentType}`);
+  }
+  if (inference.depth && inference.depth !== spec.depth) {
+    spec = { ...spec, depth: inference.depth };
+    push(`depth is now ${inference.depth}`);
+  }
+  if (inference.requiredSections?.length) {
+    const merged = Array.from(new Set([...(spec.requiredSections ?? []), ...inference.requiredSections])).slice(0, 8);
+    if (merged.length !== (spec.requiredSections ?? []).length) {
+      spec = { ...spec, requiredSections: merged };
+      push(`required sections: ${inference.requiredSections.join(", ")}`);
+    }
+  }
+  if (inference.objectives?.length) {
+    const merged = Array.from(new Set([...(spec.objectives ?? []), ...inference.objectives])).slice(0, 5);
+    if (merged.length !== (spec.objectives ?? []).length) {
+      spec = { ...spec, objectives: merged };
+      push(`objectives: ${inference.objectives.join(", ")}`);
+    }
+  }
+  if (inference.instructions && inference.instructions !== spec.instructions) {
+    spec = { ...spec, instructions: inference.instructions };
+    push("noted the writing instructions");
+  }
+  if (inference.formatting && inference.formatting !== spec.formatting) {
+    spec = { ...spec, formatting: inference.formatting };
+    push(`formatting: ${inference.formatting}`);
   }
 
   if (changes.length === 0) {

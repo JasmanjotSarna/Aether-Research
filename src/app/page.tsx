@@ -18,7 +18,7 @@ export default function MarketingPage() {
       {/* Intro Animation (First visit of session, ~2.4s, skippable) */}
       <IntroAnimation />
 
-      <main className="flex-1 flex flex-col justify-between pt-6">
+      <main className="flex-1 flex flex-col justify-between pt-3 sm:pt-6 w-full max-w-[1200px] mx-auto min-w-0">
         <Navbar />
 
         <div className="flex-1 space-y-12 md:space-y-20">

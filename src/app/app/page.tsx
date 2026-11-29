@@ -60,6 +60,27 @@ function WorkspaceContent() {
   const [highlightedSourceId, setHighlightedSourceId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [viewportBottomOffset, setViewportBottomOffset] = useState(0);
+
+  // visualViewport tracking for on-screen keyboards (iOS Safari / Android Chrome)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+
+    const handleViewportChange = () => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const offset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+      setViewportBottomOffset(offset);
+    };
+
+    window.visualViewport.addEventListener('resize', handleViewportChange);
+    window.visualViewport.addEventListener('scroll', handleViewportChange);
+
+    return () => {
+      window.visualViewport?.removeEventListener('resize', handleViewportChange);
+      window.visualViewport?.removeEventListener('scroll', handleViewportChange);
+    };
+  }, []);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -90,16 +111,22 @@ function WorkspaceContent() {
       clearTimeout(programmaticScrollTimerRef.current);
     }
 
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior, block: 'end' });
-    }
-    if (scrollRef.current) {
+    const scroller = scrollRef.current;
+    if (scroller) {
+      const bottom = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       if (behavior === 'auto') {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        scroller.scrollTop = bottom;
       } else {
-        scrollRef.current.scrollTo({
-          top: scrollRef.current.scrollHeight,
-          behavior,
+        scroller.scrollTo({ top: bottom, behavior });
+        // Fast streams keep interrupting smooth scrolling. Pin the final
+        // position on the next frame so the view really ends at the bottom.
+        requestAnimationFrame(() => {
+          if (isNearBottomRef.current && scrollRef.current) {
+            scrollRef.current.scrollTop = Math.max(
+              0,
+              scrollRef.current.scrollHeight - scrollRef.current.clientHeight
+            );
+          }
         });
       }
     }
@@ -400,7 +427,13 @@ function WorkspaceContent() {
 
       // Auto-scroll if this event is for the currently viewed conversation and user was near bottom
       if (chatId === activeId && isNearBottomRef.current) {
-        setTimeout(() => scrollToBottom('smooth'), 40);
+        // Streaming tokens grow the pane continuously; an instant scroll is
+        // required here, otherwise a later token cancels the smooth animation
+        // and the newest text (and the user's last message) drifts off-screen.
+        setTimeout(() => {
+          scrollToBottom('auto');
+          requestAnimationFrame(() => scrollToBottom('auto'));
+        }, 40);
       }
     },
     [activeId, scrollToBottom, updateConversation]
@@ -511,7 +544,7 @@ function WorkspaceContent() {
     if (activeConversation.status === 'proposed' && activeConversation.proposalSpec) {
       const isApproval = /^(approve|looks good|proceed|run|yes|go ahead|confirm)/i.test(textToSubmit);
       if (isApproval) {
-        await handleProposalApprove(activeConversation.proposalSpec, textToSubmit);
+        await handleProposalApprove(activeConversation.proposalSpec);
         return;
       }
     }
@@ -583,13 +616,12 @@ function WorkspaceContent() {
   };
 
   // Approve proposal blueprint (via button or typed confirmation in composer)
-  const handleProposalApprove = async (approvedSpec: ResearchSpec, customUserText?: string) => {
+  const handleProposalApprove = async (approvedSpec: ResearchSpec) => {
     if (!activeConversation) return;
 
-    const approvalText = customUserText || 'Approved research blueprint and outline.';
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
-    appendMessagePair(activeConversation.id, approvalText);
+    appendMessagePair(activeConversation.id, 'Approved ✓');
     setInput('');
     scrollToBottom('smooth');
 
@@ -601,7 +633,7 @@ function WorkspaceContent() {
 
     const messagesForApi: AgentMessage[] = [
       ...activeConversation.messages.map((m) => ({ role: m.role, content: m.content })),
-      { role: 'user', content: approvalText },
+      { role: 'user', content: 'Approved ✓' },
     ];
 
     await startStream(
@@ -610,6 +642,7 @@ function WorkspaceContent() {
         messages: messagesForApi,
         mode: activeConversation.mode,
         spec: approvedSpec,
+        action: 'approve',
         report: activeConversation.report || null,
       },
       getHeaders()
@@ -707,7 +740,7 @@ function WorkspaceContent() {
   const latestAssistantMsg = sortedMessages.filter((m) => m.role === 'assistant').slice(-1)[0];
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-transparent">
+    <div className="flex h-[100dvh] h-screen w-full overflow-hidden bg-transparent">
       {/* Left Glass Sidebar */}
       <Sidebar
         conversations={conversations}
@@ -729,14 +762,14 @@ function WorkspaceContent() {
       />
 
       {/* Main Workspace Area */}
-      <main className="flex-1 flex flex-col h-full overflow-hidden relative">
+      <main className="flex-1 flex flex-col h-full overflow-hidden relative min-w-0">
         {/* Top Floating App Bar */}
-        <header className="sticky top-0 z-20 flex items-center justify-between px-4 sm:px-8 py-3.5 glass border-b border-[var(--glass-border)] shadow-xs">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-20 flex items-center justify-between px-3 sm:px-8 py-2.5 sm:py-3.5 glass border-b border-[var(--glass-border)] shadow-xs">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)]"
+              className="md:hidden touch-target p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)]"
               aria-label="Open sidebar"
             >
               <Menu size={18} />
@@ -776,6 +809,7 @@ function WorkspaceContent() {
         <div
           ref={scrollRef}
           onScroll={handleScroll}
+          data-testid="conversation-scroll"
           className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-6"
         >
           {!activeConversation ? (
@@ -797,6 +831,21 @@ function WorkspaceContent() {
               {/* Chronological Append-Only Message Thread */}
               {sortedMessages.map((msg) => {
                 if (msg.role === 'user') {
+                  const isApprovalChip =
+                    msg.content === 'Approved ✓' ||
+                    msg.content === 'Approved research blueprint and outline.' ||
+                    /^\s*approved\s*✓?\s*$/i.test(msg.content);
+
+                  if (isApprovalChip) {
+                    return (
+                      <div key={msg.id} className="flex flex-col items-end w-full" data-testid="approval-chip">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] border border-[var(--accent-primary)]/20 shadow-xs">
+                          Approved ✓
+                        </span>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div key={msg.id} className="flex flex-col items-end w-full">
                       <div className="max-w-[85%] p-4 rounded-[22px] rounded-br-[6px] glass border border-[var(--glass-border)] shadow-xs text-base text-[var(--text-primary)] font-medium leading-relaxed break-words">
@@ -946,7 +995,7 @@ function WorkspaceContent() {
                 );
               })}
               {/* Message scroll end anchor */}
-              <div ref={messagesEndRef} className="h-6 w-full shrink-0" />
+              <div ref={messagesEndRef} data-testid="conversation-end" className="h-6 w-full shrink-0" />
             </div>
           )}
         </div>
@@ -960,7 +1009,8 @@ function WorkspaceContent() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.9 }}
               onClick={() => scrollToBottom('smooth')}
-              className="absolute bottom-28 right-8 z-30 flex items-center gap-2 px-4 py-2 rounded-full glass-thick text-xs font-bold text-[var(--text-primary)] border border-[var(--glass-border)] shadow-glass hover:bg-white/20 transition-all select-none cursor-pointer"
+              style={{ bottom: `${viewportBottomOffset + 110}px` }}
+              className="absolute right-4 sm:right-8 z-30 flex items-center gap-2 px-4 py-2 rounded-full glass-thick text-xs font-bold text-[var(--text-primary)] border border-[var(--glass-border)] shadow-glass hover:bg-white/20 transition-all select-none cursor-pointer touch-target"
             >
               <ArrowDown size={14} className="text-[var(--accent-primary)] animate-bounce" />
               <span>Jump to latest</span>
@@ -968,10 +1018,13 @@ function WorkspaceContent() {
           )}
         </AnimatePresence>
 
-        {/* Persistent Bottom Floating Composer */}
+        {/* Persistent Bottom Floating Composer (sticks above on-screen keyboard via visualViewport) */}
         {activeConversation && (
-          <div className="absolute bottom-0 inset-x-0 z-30 pb-6 pt-10 pointer-events-none bg-gradient-to-t from-[var(--bg-base)] via-[var(--bg-base)]/85 to-transparent no-print">
-            <div className="max-w-3xl mx-auto px-4 pointer-events-auto">
+          <div
+            style={{ bottom: `${viewportBottomOffset}px` }}
+            className="absolute inset-x-0 z-30 pb-3 sm:pb-6 pt-4 sm:pt-10 pointer-events-none bg-gradient-to-t from-[var(--bg-base)] via-[var(--bg-base)]/85 to-transparent no-print transition-all duration-150"
+          >
+            <div className="max-w-3xl mx-auto px-3 sm:px-4 pointer-events-auto">
               <Composer
                 value={input}
                 onChange={setInput}

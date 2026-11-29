@@ -25,7 +25,9 @@ const reportSchema = z.object({
   markdown: z.string().min(1).max(400_000),
   sources: z.array(sourceSchema).max(120),
   version: z.number().int().min(1).max(999).optional(),
-  pagesEstimated: z.number().min(1).max(80).optional(),
+  pagesEstimated: z.number().min(1).max(200).optional(),
+  pagesDelivered: z.number().min(1).max(200).optional(),
+  pagesRequested: z.number().min(1).max(100).optional(),
   changes: z.array(z.string().max(300)).max(30).optional(),
   quality: z
     .object({
@@ -56,6 +58,13 @@ const specSchema = z.object({
   mustInclude: z.array(z.string().min(1).max(120)).max(12).optional(),
   exclude: z.array(z.string().min(1).max(120)).max(12).optional(),
   timeRange: z.string().max(80).optional(),
+  wordCount: z.number().int().min(100).max(200_000).optional(),
+  documentType: z.string().min(1).max(80).optional(),
+  depth: z.enum(["overview", "standard", "deep"]).optional(),
+  requiredSections: z.array(z.string().min(1).max(120)).max(12).optional(),
+  objectives: z.array(z.string().min(1).max(240)).max(8).optional(),
+  instructions: z.string().max(800).optional(),
+  formatting: z.string().max(240).optional(),
   outline: z.array(outlineSchema).min(1).max(24),
 });
 
@@ -72,6 +81,7 @@ const agentSchema = z.object({
   report: reportSchema.nullish(),
   spec: specSchema.nullish(),
   answers: z.array(clarifyAnswerSchema).max(12).optional(),
+  action: z.enum(["approve", "clarify", "message"]).optional(),
 });
 
 const pdfSchema = z.object({
@@ -111,6 +121,7 @@ export function parseAgentRequest(body: unknown): ParseResult<AgentRequest> {
       report: parsed.data.report ?? null,
       spec: parsed.data.spec ?? null,
       ...(parsed.data.answers ? { answers: parsed.data.answers } : {}),
+      ...(parsed.data.action ? { action: parsed.data.action } : {}),
     },
   };
 }

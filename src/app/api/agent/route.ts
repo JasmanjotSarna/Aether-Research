@@ -8,6 +8,7 @@ import { parseAgentRequest } from "@/lib/agent/request";
 import { routeRequest } from "@/lib/agent/router";
 import { runAgent } from "@/lib/agent/runner";
 import { checkResearchRate, clientIp } from "@/lib/http/rateLimit";
+import { apiError, codeForStatus, logApiError } from "@/lib/http/error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,53 +19,73 @@ const MAX_BODY_BYTES = 1_000_000;
 export async function POST(request: Request): Promise<Response> {
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
-    return Response.json({ error: "Request body is too large." }, { status: 413 });
+    return apiError(413, "payload_too_large", "Request body is too large.");
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
+    return apiError(400, "invalid_json", "Request body must be valid JSON.");
   }
 
   const parsed = parseAgentRequest(body);
   if (!parsed.ok) {
-    return Response.json({ error: parsed.message }, { status: parsed.status });
+    return apiError(parsed.status, codeForStatus(parsed.status), parsed.message);
   }
 
   const keys = resolveKeys(request.headers);
   const configured = availableProviders(keys);
-  const validated = configured.length > 0 ? await validateProviderModels(configured) : null;
+  let validated: Awaited<ReturnType<typeof validateProviderModels>> | null = null;
+  if (configured.length > 0) {
+    try {
+      validated = await validateProviderModels(configured);
+    } catch (error) {
+      // Validation is best-effort; keep the configured providers and log why.
+      logApiError("model_validation_failed", error);
+    }
+  }
   const providers = validated?.providers ?? configured;
   const modelNotes = validated?.summary.notes ?? [];
   // One server-generated id for the whole response, including heartbeats.
   const runId = randomUUID();
   const meta = { chatId: parsed.data.chatId, runId };
-  const route = routeRequest({
-    messages: parsed.data.messages,
-    mode: parsed.data.mode,
-    hasReport: Boolean(parsed.data.report),
-    spec: parsed.data.spec ?? null,
-    answers: parsed.data.answers,
-  });
+  let route: ReturnType<typeof routeRequest>;
+  try {
+    route = routeRequest({
+      messages: parsed.data.messages,
+      mode: parsed.data.mode,
+      hasReport: Boolean(parsed.data.report),
+      spec: parsed.data.spec ?? null,
+      answers: parsed.data.answers,
+      action: parsed.data.action,
+    });
+  } catch (error) {
+    logApiError("router_failed", error);
+    return apiError(
+      500,
+      "internal_error",
+      "The research request could not be understood. Try rephrasing it.",
+      undefined,
+      error
+    );
+  }
 
-  // Best-effort quota: six research runs per IP per hour. BYOK requests are
-  // not counted. This is per serverless instance, not a global limit.
+  // Best-effort quota: RATE_LIMIT_PER_HOUR research runs per IP per hour
+  // (default 20). BYOK requests are not counted. This is per serverless
+  // instance, not a global limit, so the response is a plain 429 JSON error
+  // with Retry-After rather than a stream the UI could mistake for a report.
   if (route.intent === "research" && !hasByok(request.headers)) {
     const limit = checkResearchRate(clientIp(request.headers));
     if (!limit.allowed) {
-      return createSSEStream(async (emit) => {
-        emit({ type: "intent", intent: "research" });
-        emit({
-          type: "error",
-          message: `Rate limit reached: ${limit.limit} research runs per hour. Try again in about ${Math.ceil(
-            limit.retryAfterSeconds / 60
-          )} minute${limit.retryAfterSeconds > 120 ? "s" : ""}, or add your own free key in Settings.`,
-          recoverable: true,
-        });
-        emit({ type: "done" });
-      }, { signal: request.signal, meta });
+      return apiError(
+        429,
+        "rate_limited",
+        `Research limit reached: ${limit.limit} research runs per hour. Try again in about ${Math.ceil(
+          limit.retryAfterSeconds / 60
+        )} minute${limit.retryAfterSeconds > 120 ? "s" : ""}, or add your own free key in Settings.`,
+        limit.retryAfterSeconds
+      );
     }
   }
 

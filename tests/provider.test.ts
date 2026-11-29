@@ -95,7 +95,7 @@ describe("keys and health", () => {
     process.env.OPENROUTER_API_KEY = "secret-openrouter-key";
     const health = healthSnapshot();
     expect(health.llm).toEqual({ groq: true, openrouter: true });
-    expect(health.model).toBe("llama-3.3-70b-versatile");
+    expect(health.model).toBe("openai/gpt-oss-120b");
     expect(JSON.stringify(health)).not.toContain("gsk-secret");
   });
 

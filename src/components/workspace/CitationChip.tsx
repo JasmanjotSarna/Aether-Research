@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Source } from '@/lib/contract';
 import { ExternalLink, ShieldCheck, Globe, GraduationCap, BookOpen, FileText } from 'lucide-react';
 
@@ -16,6 +16,8 @@ export const CitationChip: React.FC<CitationChipProps> = ({
   onClick,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [popoverAlign, setPopoverAlign] = useState<'center' | 'left' | 'right'>('center');
+  const chipRef = useRef<HTMLSpanElement>(null);
 
   const getSourceIcon = (kind?: string) => {
     switch (kind) {
@@ -30,24 +32,48 @@ export const CitationChip: React.FC<CitationChipProps> = ({
     }
   };
 
+  // Screen-safe popover alignment
+  useEffect(() => {
+    if (isHovered && chipRef.current) {
+      const rect = chipRef.current.getBoundingClientRect();
+      const screenWidth = window.innerWidth;
+      if (rect.left < 140) {
+        setPopoverAlign('left');
+      } else if (screenWidth - rect.right < 140) {
+        setPopoverAlign('right');
+      } else {
+        setPopoverAlign('center');
+      }
+    }
+  }, [isHovered]);
+
+  const alignClass =
+    popoverAlign === 'left'
+      ? 'left-0'
+      : popoverAlign === 'right'
+      ? 'right-0'
+      : 'left-1/2 -translate-x-1/2';
+
   return (
-    <span className="relative inline-block align-baseline mx-0.5">
+    <span ref={chipRef} className="relative inline-block align-baseline mx-0.5">
       <button
         type="button"
         onClick={() => onClick?.(sourceId)}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 -translate-y-1 text-[11px] font-semibold text-[#0A84FF] glass-thin rounded-full hover:bg-white/15 hover:text-[#5E5CE6] transition-all duration-200 border border-[var(--glass-border)] shadow-xs cursor-pointer select-none"
+        onFocus={() => setIsHovered(true)}
+        onBlur={() => setIsHovered(false)}
+        className="inline-flex items-center gap-0.5 px-2 py-0.5 -translate-y-0.5 text-[11px] font-semibold text-[#0A84FF] glass-thin rounded-full hover:bg-white/15 hover:text-[#5E5CE6] transition-all duration-200 border border-[var(--glass-border)] shadow-xs cursor-pointer select-none"
         title={source?.title || `Citation ${sourceId}`}
         aria-label={`Source citation ${sourceId}`}
       >
         <span>[{sourceId}]</span>
       </button>
 
-      {/* Floating Glass Popover on Hover */}
+      {/* Floating Glass Popover on Hover / Focus */}
       {isHovered && source && (
         <div
-          className="absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 p-3 glass-thick rounded-[16px] border border-[var(--glass-border)] shadow-glass-thick text-left animate-in fade-in zoom-in-95 duration-150 pointer-events-auto"
+          className={`absolute z-50 bottom-full ${alignClass} mb-2 w-72 max-w-[calc(100vw-32px)] p-3 glass-thick rounded-[16px] border border-[var(--glass-border)] shadow-glass-thick text-left animate-in fade-in zoom-in-95 duration-150 pointer-events-auto`}
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
         >

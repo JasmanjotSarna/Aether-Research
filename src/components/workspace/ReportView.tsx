@@ -137,15 +137,15 @@ export const ReportView: React.FC<ReportViewProps> = ({
   return (
     <div className="w-full space-y-6 print-report-container">
       {/* Sticky Report Toolbar */}
-      <div className="sticky top-16 z-30 flex flex-wrap items-center justify-between gap-3 p-3 rounded-[20px] glass-thick border border-[var(--glass-border)] shadow-glass no-print">
+      <div className="sticky top-14 sm:top-16 z-30 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 rounded-[18px] sm:rounded-[20px] glass-thick border border-[var(--glass-border)] shadow-glass no-print">
         {/* Quality Score Badge */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30">
-            <ShieldCheck size={14} />
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30">
+            <ShieldCheck size={13} />
             <span>Score: {report.quality?.score ?? 96}/100</span>
           </div>
 
-          <span className="text-xs text-[var(--text-secondary)] font-medium hidden sm:inline">
+          <span className="text-[11px] sm:text-xs text-[var(--text-secondary)] font-medium hidden xs:inline">
             {report.quality?.citedSources ?? report.sources?.length ?? 0}/
             {report.quality?.totalSources ?? report.sources?.length ?? 0} sources cited
           </span>
@@ -162,12 +162,12 @@ export const ReportView: React.FC<ReportViewProps> = ({
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center flex-wrap gap-1.5">
+        <div className="flex items-center flex-wrap gap-1 sm:gap-1.5">
           {/* Serif / Sans Font Toggle */}
           <button
             type="button"
             onClick={() => setIsSerif(!isSerif)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+            className={`touch-target inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
               isSerif ? 'bg-[#0A84FF] text-white shadow-xs' : 'glass-thin text-[var(--text-primary)] hover:bg-white/10'
             }`}
             title="Toggle Serif Reading Font (New York / Georgia)"
@@ -181,7 +181,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
             type="button"
             onClick={handleDownloadPdf}
             disabled={isDownloadingPdf}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-gradient-to-r from-[#0A84FF] to-[#5E5CE6] text-white shadow-apple-btn hover:opacity-95 transition-all active:scale-95 disabled:opacity-50"
+            className="touch-target inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gradient-to-r from-[#0A84FF] to-[#5E5CE6] text-white shadow-apple-btn hover:opacity-95 transition-all active:scale-95 disabled:opacity-50"
             title="Download Academic PDF"
           >
             <Download size={13} />
@@ -192,7 +192,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
           <button
             type="button"
             onClick={handleCopyMarkdown}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium glass-thin text-[var(--text-primary)] hover:bg-white/10 transition-colors"
+            className="touch-target inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium glass-thin text-[var(--text-primary)] hover:bg-white/10 transition-colors"
             title="Copy Raw Markdown"
           >
             {copiedType === 'md' ? <Check size={12} className="text-[#30D158]" /> : <Copy size={12} />}
@@ -203,7 +203,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
           <button
             type="button"
             onClick={handleCopyClean}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium glass-thin text-[var(--text-primary)] hover:bg-white/10 transition-colors"
+            className="hidden sm:inline-flex touch-target items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium glass-thin text-[var(--text-primary)] hover:bg-white/10 transition-colors"
             title="Copy plain text without citations"
           >
             {copiedType === 'clean' ? <Check size={12} className="text-[#30D158]" /> : <FileText size={12} />}
@@ -237,7 +237,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
             <button
               type="button"
               onClick={onRegenerate}
-              className="p-1.5 rounded-full glass-thin text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/10 transition-colors"
+              className="touch-target p-2 rounded-full glass-thin text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/10 transition-colors"
               title="Regenerate Report"
             >
               <RotateCw size={13} />
@@ -247,7 +247,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
       </div>
 
       {/* Main Research Paper Canvas */}
-      <div className="p-6 md:p-12 rounded-[28px] glass border border-[var(--glass-border)] shadow-glass">
+      <div className="p-4 sm:p-8 md:p-12 rounded-[22px] sm:rounded-[28px] glass border border-[var(--glass-border)] shadow-glass">
         {/* Paper Academic Masthead */}
         <div className="text-center pb-8 border-b border-[var(--border-subtle)] space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold text-[#0A84FF] bg-[#0A84FF]/10 mb-1">
@@ -308,8 +308,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
               },
               // Figure-style tables
               table: ({ children }) => (
-                <div className="my-8 overflow-x-auto rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 shadow-xs">
-                  <table className="w-full text-left text-sm border-collapse">{children}</table>
+                <div className="my-8 overflow-x-auto rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 shadow-xs overscroll-contain">
+                  <table className="w-full min-w-[460px] text-left text-sm border-collapse">{children}</table>
                 </div>
               ),
               // Academic abstract box

@@ -68,7 +68,10 @@ export const HorizontalRail: React.FC = () => {
   ];
 
   useEffect(() => {
-    if (prefersReducedMotion() || !sectionRef.current || !railRef.current) return;
+    // Only pin horizontal scroll on large desktop displays (width >= 1024px)
+    if (prefersReducedMotion() || !sectionRef.current || !railRef.current || window.innerWidth < 1024) {
+      return;
+    }
 
     const ctx = gsap.context(() => {
       const rail = railRef.current;
@@ -99,48 +102,48 @@ export const HorizontalRail: React.FC = () => {
     <section
       id="use-cases"
       ref={sectionRef}
-      className="py-20 px-4 max-w-6xl mx-auto space-y-10 overflow-hidden"
+      className="py-14 sm:py-20 px-3 sm:px-4 max-w-6xl mx-auto space-y-8 sm:space-y-10 overflow-hidden"
     >
-      <div className="text-center space-y-3 max-w-2xl mx-auto">
+      <div className="text-center space-y-2.5 sm:space-y-3 max-w-2xl mx-auto px-2">
         <span className="text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
           Real-World Investigation
         </span>
-        <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
+        <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
           Pioneering Research Across Disciplines
         </h2>
-        <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
+        <p className="text-xs sm:text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
           From quantum hardware to biomedical therapeutics, Aether powers formal literature audits.
         </p>
       </div>
 
-      {/* Horizontal Scroll Rail */}
+      {/* Horizontal Scroll Rail (Touch-momentum swiping on mobile, pinned GSAP on desktop) */}
       <div
         ref={railRef}
-        className="flex gap-6 overflow-x-auto pb-6 pt-2 scrollbar-none cursor-grab active:cursor-grabbing will-change-transform"
+        className="flex gap-4 sm:gap-6 overflow-x-auto pb-6 pt-2 scrollbar-none overscroll-contain snap-x snap-mandatory lg:snap-none will-change-transform px-1"
       >
         {useCases.map((uc, idx) => (
           <div
             key={idx}
-            className="w-[340px] sm:w-[400px] flex-shrink-0 p-7 rounded-[26px] glass border border-[var(--glass-border)] shadow-md hover:shadow-xl transition-all duration-300 space-y-5 text-left relative overflow-hidden glass-sheen"
+            className="w-[85vw] max-w-[340px] xs:w-[320px] sm:w-[380px] flex-shrink-0 p-5 sm:p-7 rounded-[22px] sm:rounded-[26px] glass border border-[var(--glass-border)] shadow-md hover:shadow-xl transition-all duration-300 space-y-4 sm:space-y-5 text-left relative overflow-hidden glass-sheen snap-center"
           >
             <div className="flex items-center justify-between">
               <div
-                className="w-11 h-11 rounded-[16px] flex items-center justify-center text-white shadow-xs"
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] sm:rounded-[16px] flex items-center justify-center text-white shadow-xs shrink-0"
                 style={{ backgroundColor: uc.badgeColor }}
               >
                 {uc.icon}
               </div>
 
-              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#30D158]/10 text-[#30D158] border border-[#30D158]/20">
+              <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold bg-[#30D158]/10 text-[#30D158] border border-[#30D158]/20">
                 <span>Score: {uc.score}</span>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] block">
                 {uc.domain}
               </span>
-              <h3 className="text-lg font-bold text-[var(--text-primary)] leading-tight tracking-tight">
+              <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] leading-snug tracking-tight">
                 {uc.title}
               </h3>
             </div>
@@ -149,17 +152,17 @@ export const HorizontalRail: React.FC = () => {
               {uc.highlight}
             </p>
 
-            <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
-              <div>
-                <span className="font-semibold text-[var(--text-primary)] block">
+            <div className="pt-3.5 sm:pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
+              <div className="min-w-0 pr-2">
+                <span className="font-semibold text-[var(--text-primary)] block truncate">
                   {uc.author}
                 </span>
-                <span className="text-[10px] text-[var(--text-tertiary)]">
+                <span className="text-[10px] text-[var(--text-tertiary)] truncate block">
                   {uc.institution}
                 </span>
               </div>
 
-              <span className="w-7 h-7 rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] border border-[var(--glass-border)]">
+              <span className="w-7 h-7 rounded-full bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] border border-[var(--glass-border)] shrink-0">
                 <ArrowUpRight size={13} />
               </span>
             </div>

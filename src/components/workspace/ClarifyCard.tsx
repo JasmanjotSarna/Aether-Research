@@ -128,7 +128,7 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
       initial={{ opacity: 0, scale: 0.98, y: 10 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={SPRING_SMOOTH}
-      className="w-full max-w-3xl mx-auto p-5 sm:p-7 rounded-[26px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-5"
+      className="w-full max-w-3xl mx-auto p-4 sm:p-7 rounded-[22px] sm:rounded-[26px] glass-thick border border-[var(--glass-border)] shadow-glass-thick space-y-4 sm:space-y-5"
     >
       {/* Header & Status Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
@@ -244,7 +244,7 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
                       value={customInputs[q.id] || ''}
                       onChange={(e) => handleCustomInputChange(q.id, e.target.value)}
                       placeholder="Specify your custom preference..."
-                      className="w-full bg-[var(--bg-input)] px-3.5 py-2 rounded-[14px] text-xs text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/30 transition-all"
+                      className="w-full bg-[var(--bg-input)] px-3.5 py-2.5 rounded-[14px] text-base sm:text-xs text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-[var(--glass-border)] outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/30 transition-all"
                       autoFocus
                     />
                   </motion.div>

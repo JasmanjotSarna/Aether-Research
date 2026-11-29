@@ -80,10 +80,10 @@ export const PipelineVisual: React.FC = () => {
   ];
 
   useEffect(() => {
-    if (prefersReducedMotion() || !sectionRef.current) return;
+    // Only animate on desktop and when motion is allowed
+    if (prefersReducedMotion() || !sectionRef.current || window.innerWidth < 768) return;
 
     const ctx = gsap.context(() => {
-      // Connect scroll progress to pipeline sequence
       ScrollTrigger.create({
         trigger: sectionRef.current,
         start: 'top center+=100',
@@ -93,7 +93,6 @@ export const PipelineVisual: React.FC = () => {
           const index = Math.min(5, Math.floor(self.progress * 6));
           setActiveStage(index);
 
-          // Update SVG line draw
           const path = document.getElementById('pipeline-draw-path');
           const pulse = document.getElementById('pipeline-data-pulse');
           if (path) {
@@ -113,20 +112,22 @@ export const PipelineVisual: React.FC = () => {
     return () => ctx.revert();
   }, []);
 
+  const currentStage = pipelineStages[activeStage] ?? pipelineStages[0]!;
+
   return (
     <section
       id="pipeline"
       ref={sectionRef}
-      className="py-20 px-4 max-w-5xl mx-auto space-y-12"
+      className="py-14 sm:py-20 px-3 sm:px-4 max-w-5xl mx-auto space-y-8 sm:space-y-12"
     >
-      <div className="text-center space-y-3 max-w-2xl mx-auto">
+      <div className="text-center space-y-2.5 sm:space-y-3 max-w-2xl mx-auto px-2">
         <span className="text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
           System Architecture
         </span>
-        <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
+        <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
           The Autonomous 6-Stage Pipeline
         </h2>
-        <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
+        <p className="text-xs sm:text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
           Every inquiry executes through a deterministic multi-agent state machine to eliminate hallucinations.
         </p>
       </div>
@@ -134,7 +135,6 @@ export const PipelineVisual: React.FC = () => {
       {/* SVG Connecting Track with Pulse for Desktop */}
       <div className="relative w-full max-w-4xl mx-auto hidden md:block px-4">
         <svg className="w-full h-8 overflow-visible" viewBox="0 0 900 32">
-          {/* Background track line */}
           <line
             x1="40"
             y1="16"
@@ -144,7 +144,6 @@ export const PipelineVisual: React.FC = () => {
             strokeWidth="3"
             strokeLinecap="round"
           />
-          {/* Animated drawn path */}
           <line
             id="pipeline-draw-path"
             x1="40"
@@ -157,7 +156,6 @@ export const PipelineVisual: React.FC = () => {
             strokeDashoffset="900"
             strokeLinecap="round"
           />
-          {/* Data Pulse travelling along the line */}
           <circle
             id="pipeline-data-pulse"
             cx="40"
@@ -180,8 +178,8 @@ export const PipelineVisual: React.FC = () => {
         </svg>
       </div>
 
-      {/* Pipeline Navigation Nodes */}
-      <div className="p-2 rounded-full glass border border-[var(--glass-border)] shadow-xs flex items-center justify-between overflow-x-auto gap-2">
+      {/* Pipeline Navigation Nodes (Scrollable with Momentum on Touch) */}
+      <div className="p-1.5 sm:p-2 rounded-[22px] sm:rounded-full glass border border-[var(--glass-border)] shadow-xs flex items-center justify-start sm:justify-between overflow-x-auto gap-1.5 sm:gap-2 scrollbar-none overscroll-contain">
         {pipelineStages.map((st, idx) => {
           const isSelected = activeStage === idx;
           const isPassed = activeStage >= idx;
@@ -191,16 +189,16 @@ export const PipelineVisual: React.FC = () => {
               key={st.id}
               type="button"
               onClick={() => setActiveStage(idx)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all duration-300 flex-shrink-0 select-none ${
+              className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-full text-xs font-bold transition-all duration-300 flex-shrink-0 select-none touch-target ${
                 isSelected
-                  ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-md scale-105 border border-[var(--glass-border)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-md sm:scale-105 border border-[var(--glass-border)]'
                   : isPassed
                   ? 'text-[var(--text-primary)] hover:bg-white/5'
                   : 'text-[var(--text-secondary)] opacity-60 hover:opacity-100'
               }`}
             >
               <span
-                className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] shadow-xs"
+                className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] shadow-xs shrink-0"
                 style={{ backgroundColor: st.color }}
               >
                 {st.icon}
@@ -212,57 +210,52 @@ export const PipelineVisual: React.FC = () => {
       </div>
 
       {/* Active Stage Detailed Card */}
-      {(() => {
-        const currentStage = pipelineStages[activeStage] ?? pipelineStages[0]!;
-        return (
-          <div className="p-6 md:p-8 rounded-[28px] glass border border-[var(--glass-border)] shadow-glass text-left space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-10 h-10 rounded-[14px] flex items-center justify-center text-white shadow-xs"
-                  style={{ backgroundColor: currentStage.color }}
-                >
-                  {currentStage.icon}
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-                    Stage {activeStage + 1} of 6 · {currentStage.role}
-                  </span>
-                  <h3 className="text-lg font-bold text-[var(--text-primary)]">
-                    {currentStage.name} Phase
-                  </h3>
-                </div>
-              </div>
-
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--glass-border)] shadow-xs">
-                <CheckCircle2 size={13} className="text-[#30D158]" />
-                <span>Deterministic Protocol</span>
-              </span>
+      <div className="p-4 sm:p-6 md:p-8 rounded-[24px] sm:rounded-[28px] glass border border-[var(--glass-border)] shadow-glass text-left space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-[12px] sm:rounded-[14px] flex items-center justify-center text-white shadow-xs shrink-0"
+              style={{ backgroundColor: currentStage.color }}
+            >
+              {currentStage.icon}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3">
-              <div className="p-4 rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-1">
-                <span className="text-[10px] font-bold uppercase text-[var(--text-tertiary)]">
-                  Primary Objective
-                </span>
-                <p className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                  {currentStage.objective}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-1">
-                <span className="text-[10px] font-bold uppercase text-[var(--accent-primary)]">
-                  Artifact Output
-                </span>
-                <p className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                  {currentStage.output}
-                </p>
-              </div>
+            <div className="min-w-0">
+              <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] block truncate">
+                Stage {activeStage + 1} of 6 · {currentStage.role}
+              </span>
+              <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] truncate">
+                {currentStage.name} Phase
+              </h3>
             </div>
           </div>
-        );
-      })()}
+
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--glass-border)] shadow-xs">
+            <CheckCircle2 size={12} className="text-[#30D158]" />
+            <span>Deterministic Protocol</span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 pt-2">
+          <div className="p-3.5 sm:p-4 rounded-[16px] sm:rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-1">
+            <span className="text-[10px] font-bold uppercase text-[var(--text-tertiary)]">
+              Primary Objective
+            </span>
+            <p className="text-xs sm:text-sm font-medium text-[var(--text-primary)] leading-relaxed">
+              {currentStage.objective}
+            </p>
+          </div>
+
+          <div className="p-3.5 sm:p-4 rounded-[16px] sm:rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-1">
+            <span className="text-[10px] font-bold uppercase text-[var(--accent-primary)]">
+              Artifact Output
+            </span>
+            <p className="text-xs sm:text-sm font-medium text-[var(--text-primary)] leading-relaxed">
+              {currentStage.output}
+            </p>
+          </div>
+        </div>
+      </div>
     </section>
   );
 };

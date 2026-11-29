@@ -12,7 +12,7 @@ if (typeof window !== 'undefined') {
 
 export const SmoothScroll: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   useEffect(() => {
-    if (prefersReducedMotion()) {
+    if (prefersReducedMotion() || (typeof window !== 'undefined' && window.innerWidth < 768)) {
       return;
     }
 

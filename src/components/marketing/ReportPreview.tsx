@@ -147,9 +147,9 @@ export const ReportPreview: React.FC = () => {
               </div>
             </div>
 
-            {/* Sample Table with Staggered Rows */}
-            <div className="overflow-x-auto pt-2">
-              <table className="w-full text-left text-xs border-collapse">
+            {/* Sample Table with Staggered Rows (Horizontally scrollable container) */}
+            <div className="overflow-x-auto pt-2 scrollbar-none overscroll-contain">
+              <table className="w-full min-w-[460px] text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/60">
                     <th className="p-2.5 font-bold text-[var(--text-primary)]">Metric</th>

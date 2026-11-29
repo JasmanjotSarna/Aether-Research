@@ -223,9 +223,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <motion.aside
         layout
         transition={SPRING_SMOOTH}
-        className={`fixed md:sticky top-0 left-0 z-40 h-screen glass border-r border-[var(--glass-border)] shadow-glass flex flex-col justify-between ${
-          isMobileOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isCollapsed ? 'md:w-16' : 'md:w-64'}`}
+        className={`fixed md:sticky top-0 left-0 z-40 h-[100dvh] h-screen glass border-r border-[var(--glass-border)] shadow-glass flex flex-col justify-between pt-safe pb-safe ${
+          isMobileOpen ? 'translate-x-0 w-[85vw] max-w-72' : '-translate-x-full md:translate-x-0'
+        } ${isCollapsed ? 'md:w-16' : 'md:w-16 lg:w-64'}`}
       >
         {/* Top Header */}
         <div className="p-3.5 space-y-3">

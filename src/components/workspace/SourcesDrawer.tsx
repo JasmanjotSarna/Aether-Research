@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { Source } from '@/lib/contract';
 import { X, ExternalLink, ShieldCheck, Globe, GraduationCap, BookOpen, FileText } from 'lucide-react';
 
@@ -17,6 +17,9 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
   onClose,
   highlightedSourceId,
 }) => {
+  const touchStartY = useRef<number | null>(null);
+  const [sheetTranslateY, setSheetTranslateY] = useState(0);
+
   if (!isOpen) return null;
 
   const getSourceIcon = (kind?: string) => {
@@ -32,22 +35,58 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
     }
   };
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartY.current = e.touches[0].clientY;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (touchStartY.current === null) return;
+    const deltaY = e.touches[0].clientY - touchStartY.current;
+    if (deltaY > 0) {
+      setSheetTranslateY(deltaY);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (sheetTranslateY > 80) {
+      onClose();
+    }
+    setSheetTranslateY(0);
+    touchStartY.current = null;
+  };
+
   return (
     <>
-      {/* Mobile Backdrop */}
+      {/* Mobile/Tablet Backdrop */}
       <div
-        className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs md:hidden"
+        className="fixed inset-0 z-40 bg-black/45 backdrop-blur-xs lg:hidden"
         onClick={onClose}
       />
 
-      {/* Drawer: Right Slide-out on Desktop, Bottom Sheet on Mobile */}
+      {/* Drawer: Right Side Panel on Desktop (lg:), Bottom Sheet on Mobile & Tablet */}
       <aside
-        className={`fixed z-50 transition-all duration-300 ease-out glass-thick
-          md:top-0 md:right-0 md:h-screen md:w-[380px] md:border-l md:border-[var(--glass-border)] md:shadow-glass-thick
-          bottom-0 inset-x-0 max-h-[85vh] rounded-t-[28px] md:rounded-none border-t border-[var(--glass-border)] shadow-2xl flex flex-col`}
+        style={{
+          transform: sheetTranslateY > 0 ? `translateY(${sheetTranslateY}px)` : undefined,
+          transition: sheetTranslateY === 0 ? 'transform 0.25s ease-out' : 'none',
+        }}
+        className={`fixed z-50 glass-thick flex flex-col
+          lg:top-0 lg:right-0 lg:h-screen lg:w-[380px] lg:border-l lg:border-[var(--glass-border)] lg:shadow-glass-thick lg:rounded-none
+          bottom-0 inset-x-0 max-h-[85vh] rounded-t-[28px] border-t border-[var(--glass-border)] shadow-2xl pb-safe`}
+        role="dialog"
+        aria-label="Verified Sources Panel"
       >
+        {/* Mobile/Tablet Drag to Dismiss Handle */}
+        <div
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          className="lg:hidden w-full pt-3 pb-1 flex justify-center cursor-grab active:cursor-grabbing touch-none select-none"
+        >
+          <div className="w-12 h-1.5 rounded-full bg-[var(--text-tertiary)]/50" />
+        </div>
+
         {/* Drawer Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/40">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/40">
           <div className="flex items-center gap-2">
             <span className="font-bold text-sm tracking-tight text-[var(--text-primary)]">
               Verified Sources
@@ -59,15 +98,16 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            className="touch-target p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             title="Close Sources Drawer"
+            aria-label="Close sources panel"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </div>
 
         {/* Sources List */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 overflow-y-auto p-4 space-y-3 overscroll-contain">
           {sources.length === 0 ? (
             <div className="py-12 text-center text-sm text-[var(--text-secondary)]">
               No sources discovered yet. Sources will appear here live during research.
@@ -86,36 +126,36 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
                       : 'bg-[var(--bg-surface)]/60 hover:bg-[var(--bg-surface)]/90 border-[var(--glass-border)] shadow-xs'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--text-primary)]">
-                      <span className="px-1.5 py-0.5 rounded-md bg-[#0A84FF]/10 text-[#0A84FF]">
+                  <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--text-primary)] min-w-0">
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#0A84FF]/10 text-[#0A84FF] shrink-0">
                         [{src.id}]
                       </span>
                       {getSourceIcon(src.kind)}
-                      <span className="truncate max-w-[150px]">{src.domain}</span>
+                      <span className="truncate max-w-[140px]">{src.domain}</span>
                     </span>
 
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#30D158] bg-[#30D158]/10 px-2 py-0.5 rounded-full">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#30D158] bg-[#30D158]/10 px-2 py-0.5 rounded-full shrink-0">
                       <ShieldCheck size={12} />
                       <span>{src.credibility}%</span>
                     </span>
                   </div>
 
-                  <h4 className="text-xs font-bold text-[var(--text-primary)] leading-snug mb-1.5">
+                  <h4 className="text-xs font-bold text-[var(--text-primary)] leading-snug mb-1.5 break-words">
                     {src.title}
                   </h4>
 
-                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2 bg-[var(--code-bg)] p-2 rounded-[8px] border border-[var(--code-border)]">
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2 bg-[var(--code-bg)] p-2 rounded-[8px] border border-[var(--code-border)] break-words">
                     &ldquo;{src.snippet}&rdquo;
                   </p>
 
                   {src.credibilityReason && (
-                    <div className="text-[10px] text-[var(--text-tertiary)] mb-2 italic">
+                    <div className="text-[10px] text-[var(--text-tertiary)] mb-2 italic break-words">
                       Audit: {src.credibilityReason}
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between pt-1 border-t border-[var(--border-subtle)] text-[10px]">
+                  <div className="flex items-center justify-between pt-1 border-t border-[var(--border-subtle)] text-[10px] flex-wrap gap-1">
                     <span className="text-[var(--text-tertiary)]">
                       {src.publishedAt ? `Published ${src.publishedAt}` : 'Verified Academic Source'}
                     </span>

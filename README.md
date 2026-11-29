@@ -6,7 +6,7 @@ A stateless, conversational research agent on the Next.js App Router. It runs on
 - **Visible work.** First-person `thinking` notes, a live `todo` list, real `tool` events for searches, page reads and the citation audit, and a short conversational wrap-up after the paper.
 - **Iterative papers.** Follow-up questions use only the paper's own sources. Plain-chat edits change only the named sections, emit `section_update` events and increment the report version. “Research deeper into the findings” runs a focused search and merges only that section.
 - **Free LLMs only.** Groq is primary. Configured free OpenRouter models are tried in order on `429`, `5xx`, timeouts and rejected keys. No Gemini dependency.
-- **Zero-key mode.** Without an LLM key, search still works through Wikipedia + arXiv + OpenAlex and a deterministic, fully cited extractive paper is written.
+- **Zero-key mode.** Without an LLM key, search still works through Wikipedia + arXiv + OpenAlex, but the app does **not** write a paper. It streams a clearly labelled **source digest** (retrieved sources with one-line summaries) and explains how to add a free key. No extractive or fabricated paper is ever produced.
 - **Stateless.** The server keeps no chat history. The browser sends the full conversation, the current `report` and the approved `spec`; the server trims old turns for prompt budgets and keeps the report/spec intact.
 - **Server-generated PDF.** `pdf-lib` produces A4 papers with a title block, abstract box, numbered sections, H1–H3 headings, bullets, tables, clickable `[S#]` citations, numbered references, page numbers and a “Research log” appendix.
 
@@ -23,6 +23,14 @@ A stateless, conversational research agent on the Next.js App Router. It runs on
 | `GET` | `/api/health` | — | `HealthResponse` JSON |
 
 `GET /api/agent` returns a small `405` JSON description so a browser visit does not look broken.
+
+Every non-2xx response from `/api/agent` and `/api/pdf` is JSON in one shape:
+
+```json
+{ "error": { "code": "rate_limited", "message": "…", "retryAfterSeconds": 42 } }
+```
+
+`code` is one of `invalid_json`, `invalid_request`, `payload_too_large`, `rate_limited`, `internal_error`. A `429` also sends the standard `Retry-After` header. The real cause (provider status, stack) is written to the server log with secrets redacted.
 
 ### `POST /api/agent`
 
@@ -169,11 +177,12 @@ Returns a valid multi-page `%PDF` file with selectable text, a title block and d
 {
   "llm": { "groq": true, "openrouter": false },
   "search": { "tavily": false, "keyless": true },
-  "model": "llama-3.3-70b-versatile"
+  "model": "openai/gpt-oss-120b",
+  "limits": { "researchPerHour": 20, "remaining": 19 }
 }
 ```
 
-Only booleans and the active model name are exposed. Keys are never returned or logged. With no LLM key, `model` is `"keyless-extractive"`.
+Only booleans, the active model name and rate-limit counters are exposed. Keys are never returned or logged. With no LLM key, `model` is `"none (no LLM key)"` and `llm` is all `false`.
 
 ---
 
@@ -184,12 +193,13 @@ Everything is optional. Copy `.env.example` to `.env.local` if you want keys.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GROQ_API_KEY` | — | Free Groq key, primary provider |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Groq model used for papers and chat |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model used for papers and chat |
 | `GROQ_JSON_MODEL` | `GROQ_MODEL` | Optional smaller model for planner/critic JSON calls |
 | `OPENROUTER_API_KEY` | — | OpenRouter key, tried after Groq (free models only) |
 | `OPENROUTER_MODELS` | `openrouter/free` | Comma-separated free ids, tried in order. Paid ids are dropped |
 | `OPENROUTER_JSON_MODEL` | first free model | Optional smaller free model for JSON calls |
 | `TAVILY_API_KEY` | — | Optional broader web search |
+| `RATE_LIMIT_PER_HOUR` | `20` | Research runs per IP per hour on one instance (1–1000) |
 | `APP_URL` | `https://aether-research.vercel.app` | OpenRouter `HTTP-Referer` attribution |
 | `APP_NAME` | `Aether Research` | OpenRouter `X-Title` attribution |
 | `GROQ_BASE_URL` | Groq endpoint | Development override (mock server) |
@@ -211,7 +221,7 @@ BYOK headers override the env key for that provider and are never echoed back. R
 
 ### Failover
 
-Providers are tried in order: Groq, then each configured free OpenRouter model. Failover happens on `429`, `408`, `409`, `5xx`, timeouts, network failures and rejected keys. A `retry-after` value shorter than two seconds is honoured once on the same provider; longer waits fail over immediately. Every failover emits a `thinking` note naming the provider and reason. If a stream fails after tokens were emitted, the partial text is kept rather than duplicated.
+Providers are tried in order: Groq, then each configured free OpenRouter model. Failover happens on `429`, `408`, `409`, `5xx`, timeouts, network failures and rejected keys. Groq's `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` headers are used to pace long sectioned papers inside the 8000-tokens-per-minute free tier, so most sections never hit a `429`. When a `429` does occur, a `retry-after` up to 65 seconds is honoured once on the same provider; longer waits fail over. Every failover emits a `thinking` note naming the provider and reason, and the raw cause is written to the server log with secrets redacted. If a stream fails after tokens were emitted, the partial text is kept rather than duplicated.
 
 ### Free-tier budgets
 
@@ -222,17 +232,16 @@ Providers are tried in order: Groq, then each configured free OpenRouter model. 
 
 The writer prompt is rebuilt per provider so Groq never receives an OpenRouter-sized context. The planner and critic use the optional smaller JSON model, and the number of LLM calls per run is kept low.
 
-### Zero-key behaviour
+### Zero-key and LLM-failure behaviour
 
-With no LLM key:
+With no LLM key, or when every configured free model fails:
 
 1. Search still runs through Wikipedia, arXiv and OpenAlex.
-2. The stream emits a recoverable error:
-   > No LLM key configured. Add a free Groq or OpenRouter key in Settings for full AI synthesis; showing a source-grounded extractive paper instead.
-3. A deterministic extractive paper is written from retrieved evidence, with `[S#]` citations and no invented facts. Its Methodology reports the real run stats.
-4. The normal `report` event and PDF export still work.
+2. The stream emits a recoverable `error` explaining that no model produced synthesised prose.
+3. **No paper is written.** The app never assembles a paper from copied source sentences, and it never emits a `report` event. Instead it streams a clearly labelled **Source digest** — retrieved sources with one-line summaries — and guidance on adding a free key or retrying.
+4. PDF export remains available for a real report, but there is no fake report to export in this mode.
 
-If search or a provider fails, the run continues with whatever evidence it has. If there are zero sources, the paper says so honestly and makes no factual claims.
+This is deliberate: a short honest digest is better than a fabricated 15-page paper. If search or a provider fails, the run continues with whatever real evidence it has.
 
 ---
 
@@ -253,7 +262,7 @@ src/lib/research/plan.ts      planner call + deterministic fallback
 src/lib/llm/                  OpenAI-compatible Groq/OpenRouter client + failover
 src/lib/search/               Tavily (optional), Wikipedia, arXiv, OpenAlex
 src/lib/reader/               SSRF-safe page reader with per-source progress
-src/lib/research/             evidence extraction, extractive writer, cleanup
+src/lib/research/             evidence extraction, source digest, cleanup
 src/lib/security/             SSRF URL guard, HTML cleaning, prompt-injection filtering
 src/lib/pdf/render.ts         pdf-lib paper renderer + page targeting
 src/lib/pdf/pages.ts          deterministic page estimate helpers
@@ -268,7 +277,7 @@ src/lib/prompts.ts            paper format, run stats, writer/editor prompts
 1. Validate the body with zod.
 2. Resolve BYOK headers over env keys.
 3. Route the last user message to `chat | clarify | research | followup | edit_report`, using the current report and any approved spec.
-4. Apply the best-effort research rate limit (6 per IP per hour, skipped for BYOK).
+4. Apply the best-effort research rate limit (`RATE_LIMIT_PER_HOUR`, default 20 per IP per hour, skipped for BYOK).
 5. Run the agent and stream events.
 6. Keep the connection alive with heartbeat comments.
 7. Always finish with `done`.
@@ -282,7 +291,7 @@ src/lib/prompts.ts            paper format, run stats, writer/editor prompts
 | `source` | Ranked sources with stable `S1…Sn` ids and credibility reasons | yes |
 | `read` | SSRF-guarded page fetch, capped at 2 MB / 6 s per page | yes |
 | `analyze` | Deterministic sentence-level evidence extraction | yes |
-| `write` | Groq → OpenRouter streaming; extractive fallback | yes |
+| `write` | Groq → OpenRouter sectioned streaming with TPM pacing; on total failure only a labelled source digest, never an extractive paper | yes |
 | `review` | Deterministic citation audit; LLM critic for deep or 5+ page papers | yes |
 
 Modes:
@@ -314,7 +323,7 @@ Every request carries the whole conversation. Before building a prompt, `trimCon
 - **Output sanitising.** Markdown images and non-HTTP links are removed before a paper is stored.
 - **Secret redaction.** Provider errors are mapped to safe messages; keys are never included in responses or logs.
 - **Bounded work.** Fetch timeouts, response size caps, redirect caps and a per-IP research limit prevent runaway cost.
-- **Best-effort rate limit.** Six research runs per hour per IP, in memory, per serverless instance. BYOK requests are exempt. There is no database and no global quota.
+- **Best-effort rate limit.** `RATE_LIMIT_PER_HOUR` research runs per hour per IP (default 20, clamped 1–1000), in memory, per serverless instance. BYOK requests are exempt. There is no database and no global quota, and a rejection is a `429` JSON error with `Retry-After`.
 
 ---
 
@@ -346,7 +355,7 @@ The mock is development-only and makes no network calls.
 ### Tests
 
 ```bash
-npm test          # vitest, 93 tests
+npm test          # vitest, full unit + integration suite
 npm run typecheck # tsc --noEmit
 npm run build     # production Next build
 ```
@@ -366,6 +375,21 @@ Covered:
 - Zero-key research event order (thinking/todo/tool/source/report), cited paper sections, deep-mode todos, follow-ups and edit fallbacks.
 - Provider order (Groq → OpenRouter), free-only filtering, comma lists and health snapshot.
 - PDF `%PDF` signature, multi-page output, page targeting within ±1, citation styles, download filename and API route.
+
+### Real-key smoke test
+
+`scripts/smoke.mjs` exercises the live server, not mocks. It calls `/api/health`, verifies both API error envelopes, runs one real 5-page and one real 15-page deep research job with an approved spec, and exports each through `/api/pdf`.
+
+```bash
+# local server (uses .env.local or environment keys)
+node scripts/smoke.mjs http://localhost:3000
+
+# deployed server with no server-side keys: pass real keys as BYOK headers
+GROQ_API_KEY=… OPENROUTER_API_KEY=… TAVILY_API_KEY=… \
+  node scripts/smoke.mjs https://aether-research-nu.vercel.app
+```
+
+The script fails if output contains any mock fixture URL/text, a source digest or extractive fragment; if there are fewer than six relevant sources; if delivered content pages are more than ±1 from the approved pages; if the PDF target differs from the approved spec; or if the Methodology provider list differs from the providers that actually responded. It prints a per-run results table and section word counts.
 
 ### Manual smoke calls
 
@@ -398,7 +422,7 @@ curl -X POST http://localhost:3000/api/pdf \
 ## Deviations and implementation notes
 
 - **Deterministic router.** Intent classification, scoping and approval checks use rules rather than an LLM call. This is faster, free and predictable.
-- **Extractive zero-key papers.** The contract asks for a clear “add a free Groq or OpenRouter key” message. This implementation also produces an honest cited paper from retrieved evidence instead of stopping at an error.
+- **No extractive zero-key papers.** With no key, or when every model fails, the app stops and shows a clearly labelled source digest instead of assembling a paper from copied source sentences. Any displayed page count is the real delivered content, never a fabricated target.
 - **LLM critic scope.** Deterministic citation checks always run. The extra LLM critic call runs only for deep mode or papers of five pages or more, to protect free quotas. A critic failure never discards the report.
 - **Rate-limit scope.** It is per serverless instance, not global, because no database or shared store is allowed. It is skipped for BYOK requests.
 - **PDF library.** `pdf-lib` is used for pure-JS generation. Text is selectable; citations are link annotations; the research log is derived from the paper and structured sources rather than invented.

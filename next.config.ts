@@ -139,6 +139,21 @@ const nextConfig: NextConfig = {
       "**/*.svg",
     ],
   },
+  webpack: (config, { webpack }) => {
+    // The mock stream contains fabricated fixture papers. It must exist only
+    // in dev builds (where browser tests can opt in at runtime); replacing the
+    // module with a fixture-free stub keeps every mock string out of a real
+    // production bundle.
+    if (process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_MOCK !== '1') {
+      config.plugins.push(
+        new webpack.NormalModuleReplacementPlugin(
+          /dev[/\\]mockStream$/,
+          path.resolve(__dirname, 'src/dev/mockStream.disabled.ts')
+        )
+      );
+    }
+    return config;
+  },
 };
 
 export default nextConfig;

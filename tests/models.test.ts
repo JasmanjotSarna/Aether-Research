@@ -70,7 +70,7 @@ describe("provider model validation", () => {
       checked: true,
     });
     expect(result.summary.notes.join(" ")).toMatch(
-      /Groq model retired-model does not exist; using llama-3\.3-70b-versatile\./
+      /Groq model retired-model does not exist; using openai\/gpt-oss-120b\./
     );
   });
 

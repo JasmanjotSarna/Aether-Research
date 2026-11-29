@@ -24,6 +24,12 @@ export interface ChatMessage {
 export interface CompletionOptions {
   temperature?: number;
   maxTokens?: number;
+  /**
+   * Tokens this call is expected to actually use. Pacing uses this instead of
+   * `maxTokens`, because a generous cap for reasoning models would otherwise
+   * make every section wait for a full minute.
+   */
+  expectedOutputTokens?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Use the provider's small/fast JSON model. */
@@ -57,12 +63,118 @@ const DEFAULT_COMPLETE_TIMEOUT = 60_000;
 const DEFAULT_STREAM_TIMEOUT = 60_000;
 /**
  * A 429 is retried on the same provider when `retry-after` is short enough.
- * Longer waits fail over immediately so the user sees progress instead of a
- * silent two-minute pause.
+ * Groq's free tier resets TPM in under a minute, so waiting is usually better
+ * than handing a long section to a slow free OpenRouter model.
  */
-const MAX_SAME_PROVIDER_WAIT_MS = 20_000;
+const MAX_SAME_PROVIDER_WAIT_MS = 65_000;
 const DEFAULT_429_WAIT_MS = 700;
 const MAX_ATTEMPTS = 3;
+/** Never sleep longer than this while pacing a provider. */
+const MAX_PACE_WAIT_MS = 65_000;
+
+interface ProviderRateState {
+  remainingTokens: number;
+  resetTokensMs: number;
+  limitTokens: number;
+  observedAt: number;
+}
+
+const rateState = new Map<string, ProviderRateState>();
+
+function rateKey(provider: LLMProvider): string {
+  return `${provider.name}:${provider.model}`;
+}
+
+/** Parse Groq-style durations: "187ms", "3.69s", "1m26.4s". */
+function parseDurationMs(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const text = value.trim();
+  let total = 0;
+  let matched = false;
+  const pattern = /(\d+(?:\.\d+)?)(ms|s|m|h)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    matched = true;
+    const amount = Number(match[1]);
+    const unit = match[2];
+    if (!Number.isFinite(amount)) continue;
+    total +=
+      unit === "ms" ? amount : unit === "s" ? amount * 1000 : unit === "m" ? amount * 60_000 : amount * 3_600_000;
+  }
+  return matched ? total : undefined;
+}
+
+function recordRate(provider: LLMProvider, headers: Headers): void {
+  const remaining = Number(headers.get("x-ratelimit-remaining-tokens"));
+  const resetMs = parseDurationMs(headers.get("x-ratelimit-reset-tokens"));
+  const limit = Number(headers.get("x-ratelimit-limit-tokens"));
+  if (!Number.isFinite(remaining) && resetMs === undefined) return;
+  rateState.set(rateKey(provider), {
+    remainingTokens: Number.isFinite(remaining) ? remaining : 0,
+    resetTokensMs: resetMs ?? 0,
+    limitTokens: Number.isFinite(limit) ? limit : 0,
+    observedAt: Date.now(),
+  });
+}
+
+function estimateRequestTokens(messages: ChatMessage[], maxTokens: number): number {
+  const promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+  // Four characters per token is the usual English approximation; add headroom
+  // for chat framing and the model's reasoning tokens.
+  return Math.ceil(promptChars / 4) + maxTokens + 256;
+}
+
+/**
+ * Wait when the provider has told us that fewer tokens remain than this call
+ * will need. This keeps long, sectioned papers inside Groq's 8000 TPM free
+ * tier instead of burning a retry on every other section.
+ */
+async function paceProvider(
+  provider: LLMProvider,
+  neededTokens: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const state = rateState.get(rateKey(provider));
+  if (!state) return;
+
+  const elapsed = Date.now() - state.observedAt;
+  const decayed = state.remainingTokens + (state.limitTokens * elapsed) / 60_000;
+  const remaining = Math.min(state.limitTokens || Number.POSITIVE_INFINITY, decayed);
+  if (remaining >= neededTokens) return;
+
+  const waitMs = Math.min(
+    MAX_PACE_WAIT_MS,
+    Math.max(250, state.resetTokensMs - elapsed + 250)
+  );
+  if (waitMs <= 0) return;
+  console.info(
+    `[llm] pacing ${providerId(provider)}: need ~${neededTokens} tokens, ~${Math.round(
+      remaining
+    )} left, waiting ${Math.round(waitMs)}ms`
+  );
+  await sleep(waitMs, signal);
+  rateState.delete(rateKey(provider));
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    if (!signal) return;
+    if (signal.aborted) {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+      { once: true }
+    );
+  });
+}
 
 function authHeaders(provider: LLMProvider): Record<string, string> {
   const headers: Record<string, string> = {
@@ -114,13 +226,29 @@ async function request(
 ): Promise<Response> {
   const timeoutMs =
     options.timeoutMs ?? (options.stream ? DEFAULT_STREAM_TIMEOUT : DEFAULT_COMPLETE_TIMEOUT);
+  const requestedMax = options.maxTokens ?? provider.maxOutputTokens;
+  // Never ask a provider for more output than its model can emit: an
+  // over-large max_tokens is rejected by some gateways and silently truncated
+  // by others, which would cut a section mid-sentence.
+  const maxTokens = Math.max(64, Math.min(requestedMax, provider.maxOutputTokens));
+  if (requestedMax > maxTokens) {
+    console.info(
+      `[llm] clamped max_tokens ${requestedMax} -> ${maxTokens} for ${providerId(provider)}`
+    );
+  }
   const body: Record<string, unknown> = {
     model: options.json ? provider.jsonModel : provider.model,
     messages,
     stream: options.stream,
     temperature: options.temperature ?? 0.3,
-    max_tokens: options.maxTokens ?? provider.maxOutputTokens,
+    max_tokens: maxTokens,
   };
+
+  await paceProvider(
+    provider,
+    estimateRequestTokens(messages, options.expectedOutputTokens ?? maxTokens),
+    options.signal
+  );
 
   try {
     const response = await fetchWithTimeout(
@@ -133,6 +261,7 @@ async function request(
       timeoutMs,
       options.signal
     );
+    recordRate(provider, response.headers);
     if (!response.ok) {
       const retryable =
         response.status === 429 ||
@@ -141,10 +270,16 @@ async function request(
         response.status >= 500;
       const body = await response.text().catch(() => "");
       const detail = providerDetail(body);
+      const retryAfterSeconds = parseRetryAfter(response.headers.get("retry-after"));
+      console.warn(
+        `[llm] ${providerId(provider)} HTTP ${response.status}${
+          detail ? `: ${detail}` : ""
+        }${retryAfterSeconds !== undefined ? ` retry-after=${retryAfterSeconds}s` : ""}`
+      );
       throw new ProviderError(provider.name, `HTTP ${response.status}`, {
         status: response.status,
         retryable,
-        retryAfterSeconds: parseRetryAfter(response.headers.get("retry-after")),
+        retryAfterSeconds,
         ...(detail ? { detail } : {}),
       });
     }
@@ -171,6 +306,8 @@ function waitForRetry(
   const delay = requested === undefined ? backoff : requested;
   // Respect a long retry-after by failing over instead of freezing the run.
   if (delay > MAX_SAME_PROVIDER_WAIT_MS) return null;
+
+  console.info(`[llm] retrying in ${Math.round(delay)}ms after ${describeFailure(error)}`);
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(resolve, delay);
@@ -398,6 +535,14 @@ export async function streamWithFallback(
           },
           options.signal
         );
+        if (!emitted.trim()) {
+          // Some free providers answer 200 with an empty or reasoning-only
+          // stream. Treat that as a provider failure so the next one is tried
+          // instead of handing an empty section to the writer.
+          throw new ProviderError(provider.name, "Provider returned an empty stream", {
+            retryable: true,
+          });
+        }
         return { text: emitted, provider, partial: false };
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));

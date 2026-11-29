@@ -12,7 +12,7 @@
 
 import type { HealthResponse, Mode } from "./contract";
 
-export const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 /** OpenRouter's zero-cost router. Used when OPENROUTER_MODELS is empty. */
 export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 
@@ -195,8 +195,8 @@ export function modeConfig(mode: Mode | undefined): ModeConfig {
   return MODES[mode ?? "standard"] ?? MODES.standard;
 }
 
-export function healthSnapshot(): HealthResponse {
-  const env = envKeys();
+export function healthSnapshot(overrideKeys?: KeyBundle): HealthResponse {
+  const env = overrideKeys ?? envKeys();
   const model = env.groq ? groqModel() : env.openrouter ? openRouterModel() : "none (no LLM key)";
 
   return {

@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Sliders, Search, ShieldCheck, FileText, CheckCircle2, ArrowRight } from 'lucide-react';
-import { prefersReducedMotion, SIGNATURE_EASE } from '@/config/animation';
+import { prefersReducedMotion } from '@/config/animation';
 
 if (typeof window !== 'undefined') {
   gsap.registerPlugin(ScrollTrigger);
@@ -67,16 +67,16 @@ export const HowItWorks: React.FC = () => {
   ];
 
   useEffect(() => {
-    if (prefersReducedMotion() || !containerRef.current || !pinRef.current) {
+    // Only pin on desktop (width >= 1024px) and when motion is permitted
+    if (prefersReducedMotion() || !containerRef.current || !pinRef.current || window.innerWidth < 1024) {
       return;
     }
 
     const ctx = gsap.context(() => {
-      // Create scroll-driven pinned storytelling
       ScrollTrigger.create({
         trigger: containerRef.current,
         start: 'top top+=80',
-        end: '+=1600',
+        end: '+=1400',
         pin: pinRef.current,
         scrub: 0.5,
         onUpdate: (self) => {
@@ -104,26 +104,26 @@ export const HowItWorks: React.FC = () => {
     <section
       id="how-it-works"
       ref={containerRef}
-      className="relative py-20 px-4 max-w-5xl mx-auto space-y-12"
+      className="relative py-14 sm:py-20 px-3 sm:px-4 max-w-5xl mx-auto space-y-8 sm:space-y-12"
     >
-      <div className="text-center space-y-3 max-w-2xl mx-auto">
+      <div className="text-center space-y-2.5 sm:space-y-3 max-w-2xl mx-auto px-2">
         <span className="text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
           Execution Flow
         </span>
-        <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
+        <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]">
           How Aether Researches
         </h2>
-        <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
+        <p className="text-xs sm:text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
           Four automated passes transforming raw questions into verified technical intelligence.
         </p>
       </div>
 
-      {/* Pinned Container for Desktop Scroll Choreography */}
+      {/* Container: Pinned on Desktop, Smooth Natural Flow on Mobile/Tablet */}
       <div ref={pinRef} className="w-full">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center min-h-[440px]">
-          {/* Left Column: Progress Line & Step Milestones */}
-          <div className="lg:col-span-5 relative space-y-6">
-            {/* SVG Connecting Track Line */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center min-h-0 lg:min-h-[440px]">
+          {/* Step Selectors */}
+          <div className="lg:col-span-5 relative space-y-3 sm:space-y-4">
+            {/* SVG Connecting Track Line (Desktop only) */}
             <div className="absolute left-6 top-6 bottom-6 w-0.5 pointer-events-none hidden lg:block">
               <svg className="h-full w-2" viewBox="0 0 2 280" fill="none">
                 <line x1="1" y1="0" x2="1" y2="280" stroke="var(--border-subtle)" strokeWidth="2" />
@@ -142,7 +142,7 @@ export const HowItWorks: React.FC = () => {
             </div>
 
             {/* Step Indicators */}
-            <div className="space-y-4">
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2 sm:gap-3">
               {steps.map((st, idx) => {
                 const isActive = activeStep === idx;
                 return (
@@ -150,27 +150,27 @@ export const HowItWorks: React.FC = () => {
                     key={st.num}
                     type="button"
                     onClick={() => setActiveStep(idx)}
-                    className={`w-full flex items-center gap-4 p-3.5 rounded-[20px] transition-all duration-300 text-left ${
+                    className={`w-full flex items-center gap-2.5 sm:gap-4 p-2.5 sm:p-3.5 rounded-[16px] sm:rounded-[20px] transition-all duration-300 text-left touch-target ${
                       isActive
-                        ? 'glass border border-[var(--glass-border)] shadow-md translate-x-2'
-                        : 'opacity-50 hover:opacity-80'
+                        ? 'glass border border-[var(--glass-border)] shadow-md lg:translate-x-2'
+                        : 'opacity-60 hover:opacity-90 glass-thin'
                     }`}
                   >
                     <div
-                      className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 flex-shrink-0 ${
+                      className={`relative z-10 w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-bold text-[11px] sm:text-xs transition-all duration-300 flex-shrink-0 ${
                         isActive
-                          ? 'bg-[var(--accent-primary)] text-white shadow-md scale-110'
+                          ? 'bg-[var(--accent-primary)] text-white shadow-md scale-105'
                           : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--glass-border)]'
                       }`}
                     >
                       {st.num}
                     </div>
 
-                    <div className="flex-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] block">
-                        Phase {idx + 1} · {st.phase}
+                    <div className="flex-1 min-w-0">
+                      <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] block truncate">
+                        Phase {idx + 1}
                       </span>
-                      <h4 className="text-sm font-bold text-[var(--text-primary)]">
+                      <h4 className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
                         {st.shortTitle}
                       </h4>
                     </div>
@@ -180,52 +180,52 @@ export const HowItWorks: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Column: Dynamic Stage Showcase Card */}
+          {/* Dynamic Stage Showcase Card */}
           <div className="lg:col-span-7">
-            <div className="p-6 sm:p-8 rounded-[28px] glass border border-[var(--glass-border)] shadow-glass-thick relative overflow-hidden text-left space-y-6">
+            <div className="p-4 sm:p-7 md:p-8 rounded-[24px] sm:rounded-[28px] glass border border-[var(--glass-border)] shadow-glass-thick relative overflow-hidden text-left space-y-4 sm:space-y-6">
               {/* Header Badge */}
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2.5">
                   <div
-                    className="w-10 h-10 rounded-[14px] flex items-center justify-center shadow-xs text-white"
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shadow-xs text-white shrink-0"
                     style={{ backgroundColor: current.badgeColor }}
                   >
                     {current.icon}
                   </div>
-                  <div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
+                  <div className="min-w-0">
+                    <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
                       Phase {activeStep + 1} of 4
                     </span>
-                    <h3 className="text-xl font-bold text-[var(--text-primary)]">
+                    <h3 className="text-base sm:text-xl font-bold text-[var(--text-primary)] truncate">
                       {current.title}
                     </h3>
                   </div>
                 </div>
 
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--glass-border)] text-[var(--text-primary)]">
-                  <CheckCircle2 size={13} className="text-[#30D158]" />
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--glass-border)] text-[var(--text-primary)]">
+                  <CheckCircle2 size={12} className="text-[#30D158]" />
                   <span>Deterministic Audit</span>
                 </span>
               </div>
 
               {/* Description */}
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
                 {current.description}
               </p>
 
               {/* Telemetry & Metrics Box */}
-              <div className="p-4 rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-2">
-                <div className="flex items-center justify-between text-xs">
+              <div className="p-3.5 sm:p-4 rounded-[16px] sm:rounded-[18px] bg-[var(--bg-surface)]/70 border border-[var(--glass-border)] space-y-2">
+                <div className="flex items-center justify-between text-xs flex-wrap gap-1">
                   <span className="font-bold text-[var(--text-tertiary)] uppercase text-[10px]">
                     Pipeline Vector
                   </span>
-                  <span className="font-semibold text-[var(--accent-primary)]">
+                  <span className="font-semibold text-[var(--accent-primary)] text-[11px] sm:text-xs">
                     {current.metrics}
                   </span>
                 </div>
-                <div className="text-xs font-medium text-[var(--text-primary)] pt-1 border-t border-[var(--border-subtle)] flex items-center gap-2">
-                  <ArrowRight size={12} className="text-[var(--accent-primary)]" />
-                  <span>{current.outputPreview}</span>
+                <div className="text-[11px] sm:text-xs font-medium text-[var(--text-primary)] pt-1 border-t border-[var(--border-subtle)] flex items-center gap-2">
+                  <ArrowRight size={12} className="text-[var(--accent-primary)] shrink-0" />
+                  <span className="truncate">{current.outputPreview}</span>
                 </div>
               </div>
             </div>

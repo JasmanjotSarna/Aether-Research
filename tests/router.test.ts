@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { routeRequest } from "@/lib/agent/router";
+import { FREE_TIER_MAX_PAGES } from "@/lib/research/spec";
 import type { ResearchSpec } from "@/lib/contract";
 
 const spec: ResearchSpec = {
@@ -142,7 +143,7 @@ describe("intent router", () => {
     });
     expect(result.intent).toBe("clarify");
     expect(result.clarify?.notice).toContain("100 pages");
-    expect(result.clarify?.notice).toContain("18");
+    expect(result.clarify?.notice).toContain(String(FREE_TIER_MAX_PAGES));
     const feasibility = result.clarify?.questions[0];
     expect(feasibility?.id).toBe("feasibility");
     expect(feasibility?.options).toEqual(

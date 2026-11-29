@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentRequest, ResearchSpec, Source } from "@/lib/contract";
 import { runAgent, type AgentContext } from "@/lib/agent/runner";
+import { FREE_TIER_MAX_PAGES } from "@/lib/research/spec";
 
 const source: Source = {
   id: "S1",
@@ -499,7 +500,7 @@ describe("zero-key agent", () => {
     });
     const clarify = clarifyEvent(events);
     expect(clarify?.notice).toContain("100 pages");
-    expect(clarify?.notice).toContain("18");
+    expect(clarify?.notice).toContain(String(FREE_TIER_MAX_PAGES));
     expect(clarify?.questions[0]).toMatchObject({ id: "feasibility" });
     const options = clarify?.questions[0]?.options ?? [];
     expect(options).toEqual(

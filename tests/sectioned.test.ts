@@ -271,7 +271,7 @@ describe("section-by-section deep writer", () => {
       .filter((event): event is Extract<AgentEvent, { type: "thinking" }> => event.type === "thinking")
       .map((event) => event.text)
       .join("\n");
-    expect(thinking).toMatch(/write about 2700 words section by section/i);
+    expect(thinking).toMatch(/write about 2,?700 (?:body )?words section by section/i);
     expect(thinking).not.toMatch(/Page check:/);
   });
 

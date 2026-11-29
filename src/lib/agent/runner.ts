@@ -55,11 +55,12 @@ import {
   buildSectionMessages,
   buildWriterMessages,
   PAPER_SECTIONS,
-  sectionWordBudget,
   type PaperSection,
   type PaperSectionKey,
   type RunStats,
 } from "../prompts";
+import { layoutProfile, shareBodyWords, splitSectionWords } from "../pdf/layout";
+import { renderReportPdfWithMeta } from "../pdf/render";
 import { estimateReportPages } from "../pdf/pages";
 import { checkCitations, mergeCritic, suggestFollowups } from "../quality";
 import { readSources } from "../reader";
@@ -83,7 +84,6 @@ import {
   resolveEditTarget,
 } from "../research/sections";
 import {
-  contentPages,
   findDuplicateSentences,
   proseWords,
   repetitiveSections,
@@ -292,11 +292,12 @@ function emitReportEvent(
     followups: string[];
     pagesRequested?: number;
     pagesDelivered?: number;
+    pagesEstimated?: number;
+    providers?: string[];
   }
 ): void {
-  const estimated = estimateReportPages(input.markdown, input.sources.length);
-  const delivered =
-    input.pagesDelivered ?? Math.round(contentPages(input.markdown) * 10) / 10;
+  const estimated = input.pagesEstimated ?? estimateReportPages(input.markdown, input.sources.length);
+  const delivered = input.pagesDelivered ?? estimated;
   emit({
     type: "report",
     version: input.version,
@@ -307,6 +308,7 @@ function emitReportEvent(
     pagesDelivered: delivered,
     pagesRequested: input.pagesRequested ?? delivered,
     ...(input.changes && input.changes.length ? { changes: input.changes } : {}),
+    ...(input.providers && input.providers.length ? { providers: input.providers } : {}),
     quality: input.quality,
     followups: input.followups.slice(0, 3),
   });
@@ -349,9 +351,12 @@ function emitWrapUp(
     const requested = Math.max(0, Math.round(input.pagesRequested * 10) / 10);
     if (requested > 0 && delivered + 1 < requested) {
       const missing = Math.max(0, Math.round((requested - delivered) * 10) / 10);
-      return `It delivers about ${delivered} content pages against your ${requested}-page target. I stopped short rather than pad it: the free models could not produce the remaining ${missing} pages from this evidence. It exports to about ${input.pages} A4 pages including the cover, references and research log.`;
+      return `The exported PDF is ${delivered} pages against your ${requested}-page target. I stopped short rather than pad it: the free models could not produce the remaining ${missing} page${missing === 1 ? "" : "s"} from this evidence.`;
     }
-    return `It delivers about ${delivered} content pages against your ${requested}-page target and exports to about ${input.pages} A4 pages including the cover, references and research log.`;
+    if (requested > 0 && delivered - 1 > requested) {
+      return `The exported PDF is ${delivered} pages against your ${requested}-page target; I trimmed what I could without dropping cited evidence, and I am reporting the real count rather than hiding it.`;
+    }
+    return `The exported PDF is ${delivered} pages against your ${requested}-page target, measured from the rendered document including the cover, references and research log.`;
   })();
 
   const next = input.followups
@@ -398,6 +403,9 @@ function emitProposal(spec: ResearchSpec, emit: EmitBody, intro?: string): void 
 /** Build the spec to run, preferring an approved spec from the client. */
 function resolveSpec(request: AgentRequest, route: RouteResult): ResearchSpec {
   if (request.spec) {
+    if (request.action === 'approve') {
+      return normalizeSpec(request.spec);
+    }
     const topicMatches =
       !route.topic ||
       !request.report ||
@@ -690,7 +698,7 @@ function sectionChunk(text: string, section: PaperSection, topic: string): strin
 }
 
 type SectionResult =
-  | { ok: true; text: string; provider: string }
+  | { ok: true; text: string; providers: string[] }
   | { ok: false; error?: unknown };
 
 interface SectionedWriteInput {
@@ -702,6 +710,8 @@ interface SectionedWriteInput {
   runStats: RunStats;
   comparison: boolean;
   spec?: ResearchSpec;
+  /** Physical-PDF body word target derived from the layout profile. */
+  wordTarget?: number;
 }
 
 interface SectionedWriteResult {
@@ -720,10 +730,10 @@ async function requestSection(
   previous: string,
   emit: EmitBody,
   signal: AbortSignal,
-  options: { stream: boolean; expansionNote?: string }
+  options: { stream: boolean; extraInstruction?: string }
 ): Promise<SectionResult> {
-  const promptSection: PaperSection = options.expansionNote
-    ? { ...section, instruction: `${section.instruction} ${options.expansionNote}` }
+  const promptSection: PaperSection = options.extraInstruction
+    ? { ...section, instruction: `${section.instruction} ${options.extraInstruction}` }
     : section;
 
   try {
@@ -739,9 +749,14 @@ async function requestSection(
       {
         signal,
         temperature: 0.35,
-        // Free models cap output at 4096 tokens; a very long section is split
-        // by the page-repair loop rather than silently truncated.
-        maxTokens: Math.min(4096, Math.max(section.maxTokens, Math.ceil(budget * 1.5))),
+        // Scale the output cap to this section's page budget, but keep at least
+        // 2048 tokens: reasoning models spend part of the completion budget on
+        // hidden reasoning, and a tight cap silently truncates the section to a
+        // few dozen words. The tighten pass removes any overrun.
+        maxTokens: Math.min(4096, Math.max(2048, Math.ceil(budget * 2))),
+        // Pacing should reserve the expected prose + reasoning, not the full
+        // cap, so a generous cap does not make every section wait a minute.
+        expectedOutputTokens: Math.ceil(budget * 1.5) + 300,
         onToken: options.stream
           ? (token: string) => emit({ type: "report_token", text: token })
           : () => {},
@@ -758,10 +773,73 @@ async function requestSection(
     }
     const text = sectionChunk(result?.text ?? "", section, input.topic);
     if (!text) return { ok: false };
-    return { ok: true, text, provider: providerId(result!.provider) };
+    return { ok: true, text, providers: [providerId(result!.provider)] };
   } catch (error) {
     return { ok: false, error };
   }
+}
+
+/**
+ * Write one section, splitting it into several calls when its word budget
+ * exceeds what a free provider can emit reliably in one completion. The parts
+ * are merged under a single heading so the paper structure stays intact.
+ */
+async function requestSectionParts(
+  ctx: AgentContext,
+  input: SectionedWriteInput,
+  section: PaperSection,
+  budget: number,
+  previous: string,
+  emit: EmitBody,
+  signal: AbortSignal,
+  options: { stream: boolean; extraInstruction?: string }
+): Promise<SectionResult> {
+  const parts = splitSectionWords(budget);
+  if (parts.length === 1) {
+    return requestSection(ctx, input, section, budget, previous, emit, signal, options);
+  }
+
+  const chunks: string[] = [];
+  const providers = new Set<string>();
+  for (let index = 0; index < parts.length; index += 1) {
+    if (signal.aborted) return { ok: false };
+    const partBudget = parts[index] ?? budget;
+    const partInstruction = [
+      options.extraInstruction ?? "",
+      `This is part ${index + 1} of ${parts.length} of the same section. Write about ${partBudget} words covering a distinct, non-overlapping part of the evidence. Do not repeat earlier parts and do not add another top-level heading.`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const result = await requestSection(
+      ctx,
+      input,
+      section,
+      partBudget,
+      [previous, ...chunks].join("\n\n"),
+      emit,
+      signal,
+      { stream: options.stream && index === 0, extraInstruction: partInstruction }
+    );
+    if (!result.ok) return result;
+    chunks.push(result.text);
+    for (const provider of result.providers) providers.add(provider);
+  }
+
+  const merged = mergeSectionParts(chunks);
+  if (!merged) return { ok: false };
+  return { ok: true, text: merged, providers: Array.from(providers) };
+}
+
+/** Keep the first part's heading; append later parts without duplicating it. */
+function mergeSectionParts(parts: string[]): string {
+  const [first, ...rest] = parts;
+  if (!first) return "";
+  let merged = first.trim();
+  for (const part of rest) {
+    const body = part.replace(/^#{1,6}\s+.*(?:\n+|$)/, "").trim();
+    if (body) merged += `\n\n${body}`;
+  }
+  return merged.trim();
 }
 
 function assembleSections(chunks: Partial<Record<PaperSectionKey, string>>): string {
@@ -769,6 +847,59 @@ function assembleSections(chunks: Partial<Record<PaperSectionKey, string>>): str
     .filter((value): value is string => Boolean(value))
     .join("\n\n")
     .trim();
+}
+
+function splitTrimSentences(text: string): string[] {
+  return text
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Deterministic sentence-level trim to an explicit body word ceiling.
+ *
+ * Headings and tables are never cut; trailing sentences are removed from the
+ * longest non-essential sections until the body fits. This is a last-resort
+ * overrun guard, never a way to pad a short paper.
+ */
+function trimMarkdownToWords(markdown: string, limitWords: number): string {
+  let excess = proseWords(markdown) - limitWords;
+  if (excess <= 0) return markdown;
+
+  const parts = markdown.split(/\n(?=##\s+)/);
+  const candidates = parts
+    .map((text, index) => ({
+      index,
+      heading: text.match(/^##\s+(.+?)\s*$/m)?.[1] ?? "",
+      words: proseWords(text),
+    }))
+    .filter(
+      (item) => item.index > 0 && item.words > 120 && !/methodology|conclusion/i.test(item.heading)
+    )
+    .sort((a, b) => b.words - a.words);
+
+  for (const candidate of candidates) {
+    if (excess <= 0) break;
+    const blocks = parts[candidate.index]!.split(/\n{2,}/);
+    // Trim the latest prose paragraphs first; keep headings, tables and quotes.
+    for (let blockIndex = blocks.length - 1; blockIndex >= 0 && excess > 0; blockIndex -= 1) {
+      const block = blocks[blockIndex] ?? "";
+      if (/^\s*(#{1,6}\s|\||>)/.test(block)) continue;
+      const sentences = splitTrimSentences(block);
+      if (sentences.length <= 1) continue;
+      // Keep at least one sentence in every paragraph.
+      while (excess > 0 && sentences.length > 1) {
+        const removed = sentences.pop()!;
+        excess -= proseWords(removed);
+      }
+      blocks[blockIndex] = sentences.join(" ");
+    }
+    parts[candidate.index] = blocks.join("\n\n").trimEnd();
+  }
+
+  return parts.join("\n\n").trim();
 }
 
 function contextBefore(
@@ -820,8 +951,58 @@ function syncMethodologyProviders(markdown: string, providers: string[]): string
   );
 }
 
+interface PdfMeasure {
+  pages: number;
+  bodyWords: number;
+  missingHeadings: string[];
+  emptyPages: number[];
+  valid: boolean;
+}
+
+/** Render the real PDF and read back what it actually contains. */
+async function measureRenderedPdf(
+  markdown: string,
+  title: string,
+  sources: Source[],
+  spec: ResearchSpec | undefined,
+  targetPages: number
+): Promise<PdfMeasure | null> {
+  try {
+    const rendered = await renderReportPdfWithMeta({
+      title,
+      markdown,
+      sources,
+      pages: targetPages,
+      ...(spec?.citationStyle ? { citationStyle: spec.citationStyle } : {}),
+    });
+    return {
+      pages: rendered.pages,
+      bodyWords: rendered.inspection.bodyWords,
+      missingHeadings: rendered.inspection.missingHeadings,
+      emptyPages: rendered.inspection.emptyPages,
+      valid: rendered.inspection.loadable && rendered.inspection.hasContentStreams,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Lower is better: page distance plus structural defects. */
+function pdfDistance(measure: PdfMeasure, targetPages: number): number {
+  return (
+    Math.abs(measure.pages - targetPages) +
+    measure.missingHeadings.length * 2 +
+    measure.emptyPages.length * 0.5
+  );
+}
+
+function withinPageTolerance(measure: PdfMeasure, targetPages: number): boolean {
+  return Math.abs(measure.pages - targetPages) <= 1 && measure.missingHeadings.length === 0;
+}
+
 /**
- * Write the paper one section at a time with a page budget, then repair.
+ * Write the paper one section at a time with a body-word budget, then measure
+ * the actual rendered PDF and correct within a bounded loop.
  *
  * Returns `failed` when any required section could not be written; the caller
  * must then show a source digest rather than fake the missing parts.
@@ -835,24 +1016,29 @@ async function writeSectionedPaper(
   const chunks: Partial<Record<PaperSectionKey, string>> = {};
   const providers = new Set<string>();
   const targetPages = Math.max(1, input.spec?.pages ?? 5);
-  let partial = false;
+  const bodyTarget = input.wordTarget ?? (input.spec?.wordCount ?? (targetPages * 450));
+  const partial = false;
   let lastError: unknown;
 
-  const rememberProvider = (provider: string) => {
-    providers.add(provider);
+  const rememberProviders = (ids: string[]) => {
+    for (const id of ids) providers.add(id);
     input.runStats.providers = Array.from(providers);
   };
 
+  const budgetFor = (section: PaperSection) => shareBodyWords(bodyTarget, section.weight);
+
+  const logPrefix = `[run ${ctx.runId ?? "unknown"}]`;
+
   think(
     emit,
-    `I'll write about ${targetPages * 450} words section by section, with a word budget for each part, so no single free-tier call has to hold the whole paper.`
+    `I'll write about ${bodyTarget.toLocaleString("en-US")} body words section by section, with a word budget for each part, so no single free-tier call has to hold the whole paper.`
   );
 
   for (let index = 0; index < SECTION_WRITE_ORDER.length; index += 1) {
     if (signal.aborted) return { markdown: "", partial, failed: true, providers: Array.from(providers) };
     const key = SECTION_WRITE_ORDER[index]!;
     const section = sectionByKey(key);
-    const budget = sectionWordBudget(targetPages, section);
+    const budget = budgetFor(section);
 
     think(
       emit,
@@ -863,7 +1049,8 @@ async function writeSectionedPaper(
 
     let result: SectionResult = { ok: false };
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      result = await requestSection(
+      const startedAt = Date.now();
+      result = await requestSectionParts(
         ctx,
         input,
         section,
@@ -873,12 +1060,36 @@ async function writeSectionedPaper(
         signal,
         { stream: attempt === 0 }
       );
-      if (result.ok) break;
+      const elapsed = Date.now() - startedAt;
+      if (result.ok) {
+        const words = proseWords(result.text);
+        console.info(
+          `${logPrefix} section=${key} attempt=${attempt + 1} budget=${budget} words=${words} provider=${result.providers.join(", ")} elapsed=${elapsed}ms`
+        );
+        if (words < budget * 0.5) {
+          console.warn(
+            `${logPrefix} section=${key} came back short (${words}/${budget} words); the page-repair pass will expand it`
+          );
+        }
+        break;
+      }
+      const message = result.error instanceof Error ? result.error.message : "empty response";
+      console.warn(
+        `${logPrefix} section=${key} attempt=${attempt + 1} budget=${budget} failed elapsed=${elapsed}ms: ${message}`
+      );
       lastError = result.error ?? lastError;
       if (signal.aborted) break;
     }
 
     if (!result.ok) {
+      console.warn(
+        `${logPrefix} section=${key} failed after retries; stopping instead of fabricating the paper`
+      );
+      const detail = result.error instanceof Error ? result.error.message : "no usable text returned";
+      think(
+        emit,
+        `Could not write ${section.heading.replace(/#/g, "").replace(/^\s*\d+\.\s*/, "").trim()}: ${detail}.`
+      );
       return {
         markdown: assembleSections(chunks),
         partial,
@@ -888,7 +1099,7 @@ async function writeSectionedPaper(
       };
     }
     chunks[key] = result.text;
-    rememberProvider(result.provider);
+    rememberProviders(result.providers);
   }
 
   if (signal.aborted) {
@@ -926,10 +1137,10 @@ async function writeSectionedPaper(
   for (const key of duplicateKeys) {
     if (signal.aborted) break;
     const section = sectionByKey(key);
-    const budget = sectionWordBudget(targetPages, section);
+    const budget = budgetFor(section);
     const before = markdown;
     const previousChunk = chunks[key];
-    const result = await requestSection(
+    const result = await requestSectionParts(
       ctx,
       input,
       section,
@@ -939,13 +1150,13 @@ async function writeSectionedPaper(
       signal,
       {
         stream: false,
-        expansionNote:
+        extraInstruction:
           "Rewrite this section without repeating any sentence or near-identical wording used elsewhere in the paper; say something new.",
       }
     );
     if (!result.ok) continue;
     chunks[key] = result.text;
-    rememberProvider(result.provider);
+    rememberProviders(result.providers);
     const candidate = refreshComparison(assembleSections(chunks));
     if (findDuplicateSentences(candidate).length <= findDuplicateSentences(before).length) {
       markdown = candidate;
@@ -955,31 +1166,61 @@ async function writeSectionedPaper(
     }
   }
 
-  // Measure against the requested content pages and expand the weakest sections.
-  let delivered = contentPages(markdown);
-  for (let pass = 0; pass < 2 && targetPages - delivered > 1 && !signal.aborted; pass += 1) {
+  // Measure the real PDF, not an estimate. Rendering is local and cheap, so the
+  // correction loop can compare what the reader will actually download.
+  const measurePaper = async (value: string): Promise<PdfMeasure | null> =>
+    measureRenderedPdf(
+      value,
+      reportTitle(value, titleFromTopic(input.topic)),
+      input.sources.map(toPublicSource),
+      input.spec,
+      targetPages
+    );
+
+  markdown = refreshComparison(markdown);
+  let measure = await measurePaper(markdown);
+  let bestScore = measure ? pdfDistance(measure, targetPages) : Number.POSITIVE_INFINITY;
+
+  for (let pass = 0; pass < 2 && !signal.aborted; pass += 1) {
+    if (!measure || withinPageTolerance(measure, targetPages)) break;
+    const tooLong = measure.pages > targetPages + 1;
+    const tooShort = measure.pages < targetPages - 1;
+
     const candidates = SECTION_WRITE_ORDER.map((key) => {
       const section = sectionByKey(key);
-      const budget = sectionWordBudget(targetPages, section);
+      const budget = budgetFor(section);
       const words = proseWords(chunks[key] ?? "");
-      return { key, section, budget, words, shortfall: budget - words };
+      return { key, section, budget, words, delta: words - budget };
     })
-      .filter((item) => item.shortfall > 80)
-      .sort((a, b) => b.shortfall - a.shortfall)
-      .slice(0, 3);
+      .filter((item) =>
+        tooLong ? item.delta > 60 && item.words > item.budget * 1.05 : item.delta < -60
+      )
+      .sort((a, b) => (tooLong ? b.delta - a.delta : a.delta - b.delta))
+      .slice(0, 2);
 
     if (candidates.length === 0) break;
 
     think(
       emit,
-      `Page check: about ${delivered.toFixed(1)} of ${targetPages} content pages. Expanding ${candidates
-        .map((item) => item.section.heading.replace(/#/g, "").replace(/^\s*\d+\.\s*/, "").trim())
-        .join(", ")} instead of padding with repetition.`
+      `PDF check: the rendered document is ${measure.pages} page${
+        measure.pages === 1 ? "" : "s"
+      } against your ${targetPages}-page target. ${
+        tooLong
+          ? `Tightening ${candidates
+              .map((item) => item.section.heading.replace(/#/g, "").replace(/^\s*\d+\.\s*/, "").trim())
+              .join(", ")} rather than shipping an over-long paper.`
+          : `Expanding ${candidates
+              .map((item) => item.section.heading.replace(/#/g, "").replace(/^\s*\d+\.\s*/, "").trim())
+              .join(", ")} with evidence-based analysis instead of padding.`
+      }`
     );
 
+    let improved = false;
     for (const candidate of candidates) {
       if (signal.aborted) break;
-      const result = await requestSection(
+      const previousChunk = chunks[candidate.key];
+      const previousMarkdown = markdown;
+      const result = await requestSectionParts(
         ctx,
         input,
         candidate.section,
@@ -989,21 +1230,57 @@ async function writeSectionedPaper(
         signal,
         {
           stream: false,
-          expansionNote: `The current draft of this section is only about ${candidate.words} words against a ${candidate.budget}-word budget. Expand it with evidence-based analysis to about ${candidate.budget} words.`,
+          extraInstruction: tooLong
+            ? `The rendered PDF is ${measure.pages} pages against a ${targetPages}-page target. Rewrite this section tighter: the current draft is about ${candidate.words} words against a ${candidate.budget}-word budget. Keep every citation and the strongest evidence-based analysis, but cut repetition, generic background and throat-clearing so the section is about ${candidate.budget} words. Do not add new claims or a later section.`
+            : `The rendered PDF is ${measure.pages} pages against a ${targetPages}-page target. The current draft of this section is only about ${candidate.words} words against a ${candidate.budget}-word budget. Expand it with evidence-based analysis to about ${candidate.budget} words, without repeating other sections.`,
         }
       );
-      if (!result.ok) continue;
+      if (!result.ok) {
+        chunks[candidate.key] = previousChunk;
+        continue;
+      }
       chunks[candidate.key] = result.text;
-      rememberProvider(result.provider);
-      markdown = refreshComparison(assembleSections(chunks));
+      rememberProviders(result.providers);
+      const candidateMarkdown = syncMethodologyProviders(
+        refreshComparison(assembleSections(chunks)),
+        Array.from(providers)
+      );
+      const candidateMeasure = await measurePaper(candidateMarkdown);
+      const candidateScore = candidateMeasure ? pdfDistance(candidateMeasure, targetPages) : bestScore;
+      if (candidateMeasure && candidateScore < bestScore) {
+        markdown = candidateMarkdown;
+        measure = candidateMeasure;
+        bestScore = candidateScore;
+        improved = true;
+      } else {
+        chunks[candidate.key] = previousChunk;
+        markdown = previousMarkdown;
+      }
     }
+    if (!improved) break;
+  }
 
-    markdown = refreshComparison(markdown);
-    delivered = contentPages(markdown);
+  // Deterministic safety net: if the PDF is still too long, trim trailing
+  // sentences to the body budget instead of shipping extra pages. It never
+  // pads a short paper.
+  if (measure && measure.pages > targetPages + 1) {
+    const beforeWords = proseWords(markdown);
+    const trimmed = refreshComparison(trimMarkdownToWords(markdown, Math.round(bodyTarget * 1.02)));
+    if (proseWords(trimmed) < beforeWords) {
+      markdown = trimmed;
+      const trimmedMeasure = await measurePaper(markdown);
+      if (trimmedMeasure) measure = trimmedMeasure;
+    }
   }
 
   input.runStats.providers = Array.from(providers);
   markdown = syncMethodologyProviders(markdown, input.runStats.providers);
+
+  console.info(
+    `${logPrefix} paper pages=${measure?.pages ?? "unknown"} requested=${targetPages} bodyWords=${
+      measure?.bodyWords ?? proseWords(markdown)
+    } providers=${Array.from(providers).join(", ")}`
+  );
 
   return {
     markdown,
@@ -1286,15 +1563,21 @@ async function runResearch(
   let markdown = "";
   let title = titleFromTopic(topic);
 
+  const profile = layoutProfile(spec.pages, sources.length, {
+    ...(spec.wordCount !== undefined ? { wordCount: spec.wordCount } : {}),
+  });
+  // Long papers are always written section by section: a single free-tier
+  // completion cannot hold a 15-page body without truncation.
+  const useSectioned = mode === "deep" || profile.sectioned;
+
   const runStats: RunStats = {
     mode,
     queries: plan.queries.length,
     sources: sources.length,
     readPages: readCount,
-    // Deep writing fills this with providers that really returned text; the
-    // single-call path starts from the primary and is corrected below.
-    providers:
-      mode === "deep" ? [] : ctx.providers[0] ? [providerId(ctx.providers[0])] : [],
+    // Sectioned writing fills this with providers that really returned text;
+    // the single-call path starts from the primary and is corrected below.
+    providers: useSectioned ? [] : ctx.providers[0] ? [providerId(ctx.providers[0])] : [],
     tavily: Boolean(ctx.tavilyKey),
     academic: config.includeAcademic,
     ...(providerCounts ? { providerCounts } : {}),
@@ -1305,7 +1588,7 @@ async function runResearch(
     // The digest path below reports the missing key; no model call is made.
   } else {
     try {
-      if (mode === "deep") {
+      if (useSectioned) {
         const deep = await writeSectionedPaper(
           ctx,
           {
@@ -1317,6 +1600,7 @@ async function runResearch(
             runStats,
             comparison: plan.comparison,
             spec,
+            wordTarget: spec.wordCount ?? (spec.pages * 450),
           },
           emit,
           signal
@@ -1345,6 +1629,7 @@ async function runResearch(
               comparison: plan.comparison,
               runStats,
               spec,
+              wordTarget: profile.bodyWordTarget,
             }),
           {
             signal,
@@ -1424,10 +1709,28 @@ async function runResearch(
   tool(emit, "fact_check", "fact-check", "citation and source audit", "running");
 
   const published = sources.map(toPublicSource);
+  // The rendered PDF is the authority for pagination. If rendering fails we
+  // fall back to the deterministic estimate and say so in the quality notes.
+  let renderedPages = estimateReportPages(cleaned, published.length);
+  let renderedMeasure: PdfMeasure | null = null;
+  try {
+    renderedMeasure = await measureRenderedPdf(cleaned, title, published, spec, spec.pages);
+    if (renderedMeasure) renderedPages = renderedMeasure.pages;
+  } catch {
+    renderedMeasure = null;
+  }
+
   const check = checkCitations(cleaned, published, {
     pagesRequested: spec.pages,
     topic,
   });
+  if (!renderedMeasure) {
+    check.notes.push("The PDF could not be re-rendered for inspection; page count is a text-based estimate.");
+  } else if (renderedMeasure.missingHeadings.length > 0) {
+    check.notes.push(
+      `The rendered PDF is missing expected section${renderedMeasure.missingHeadings.length === 1 ? "" : "s"}: ${renderedMeasure.missingHeadings.join(", ")}.`
+    );
+  }
   let quality: ReportQuality = mergeCritic(check, null);
   let criticFollowups: string[] | undefined;
 
@@ -1493,6 +1796,8 @@ async function runResearch(
     followups,
     pagesRequested: spec.pages,
     pagesDelivered: check.pagesDelivered,
+    pagesEstimated: renderedPages,
+    providers: runStats.providers,
   });
 
   emitWrapUp(emit, {
@@ -1501,7 +1806,7 @@ async function runResearch(
     quality,
     followups,
     readPages: readCount,
-    pages: estimateReportPages(cleaned, published.length),
+    pages: renderedPages,
     pagesDelivered: check.pagesDelivered,
     pagesRequested: spec.pages,
     spec,
@@ -1807,8 +2112,23 @@ async function runScopedResearch(
   step(emit, "review", "running", "Re-checking citations");
   const combinedSources = publicSources([...report.sources, ...fresh.map(toPublicSource)]);
   const pagesRequested = report.pagesRequested ?? report.pagesEstimated;
+  const title = reportTitle(merged, report.title);
+  let renderedPages = estimateReportPages(merged, combinedSources.length);
+  try {
+    const measured = await measureRenderedPdf(
+      merged,
+      title,
+      combinedSources,
+      spec,
+      pagesRequested ?? renderedPages
+    );
+    if (measured) renderedPages = measured.pages;
+  } catch {
+    // keep the deterministic estimate and report it honestly
+  }
   const check = checkCitations(merged, combinedSources, {
     ...(pagesRequested ? { pagesRequested } : {}),
+    pagesDelivered: renderedPages,
   });
   const quality = mergeCritic(check, null);
   tool(
@@ -1828,7 +2148,6 @@ async function runScopedResearch(
   );
   todo.set("review", "done");
 
-  const title = reportTitle(merged, report.title);
   const followups =
     report.followups && report.followups.length === 3
       ? report.followups
@@ -1845,8 +2164,9 @@ async function runScopedResearch(
     changes,
     quality,
     followups,
-    pagesRequested: pagesRequested ?? check.pagesDelivered,
-    pagesDelivered: check.pagesDelivered,
+    pagesRequested: pagesRequested ?? renderedPages,
+    pagesDelivered: renderedPages,
+    pagesEstimated: renderedPages,
   });
 
   emitWrapUp(emit, {
@@ -1855,9 +2175,9 @@ async function runScopedResearch(
     quality,
     followups,
     readPages: readCount,
-    pages: estimateReportPages(merged, combinedSources.length),
-    pagesDelivered: check.pagesDelivered,
-    pagesRequested: pagesRequested ?? check.pagesDelivered,
+    pages: renderedPages,
+    pagesDelivered: renderedPages,
+    pagesRequested: pagesRequested ?? renderedPages,
     spec,
     changeNote: `I expanded “${section.heading}” with ${fresh.length} new source${fresh.length === 1 ? "" : "s"}.`,
   });
@@ -2044,8 +2364,22 @@ async function runEdit(
   const cleaned = markdown;
   const title = reportTitle(cleaned, report.title);
   const pagesRequested = report.pagesRequested ?? report.pagesEstimated;
+  let renderedPages = estimateReportPages(cleaned, sources.length);
+  try {
+    const measured = await measureRenderedPdf(
+      cleaned,
+      title,
+      sources,
+      spec ?? undefined,
+      pagesRequested ?? renderedPages
+    );
+    if (measured) renderedPages = measured.pages;
+  } catch {
+    // keep the deterministic estimate and report it honestly
+  }
   const check = checkCitations(cleaned, sources, {
     ...(pagesRequested ? { pagesRequested } : {}),
+    pagesDelivered: renderedPages,
   });
   const quality = mergeCritic(check, null);
 
@@ -2068,8 +2402,9 @@ async function runEdit(
     changes,
     quality,
     followups,
-    pagesRequested: pagesRequested ?? check.pagesDelivered,
-    pagesDelivered: check.pagesDelivered,
+    pagesRequested: pagesRequested ?? renderedPages,
+    pagesDelivered: renderedPages,
+    pagesEstimated: renderedPages,
   });
 
   emitWrapUp(emit, {
@@ -2078,9 +2413,9 @@ async function runEdit(
     quality,
     followups,
     readPages: 0,
-    pages: estimateReportPages(cleaned, sources.length),
-    pagesDelivered: check.pagesDelivered,
-    pagesRequested: pagesRequested ?? check.pagesDelivered,
+    pages: renderedPages,
+    pagesDelivered: renderedPages,
+    pagesRequested: pagesRequested ?? renderedPages,
     spec: spec ?? undefined,
     changeNote: changes[0] ? `I changed only what you asked: ${changes.join("; ")}.` : "I kept the paper as it was.",
   });
@@ -2110,6 +2445,7 @@ export async function runAgent(
     hasReport: Boolean(request.report),
     spec: request.spec ?? null,
     answers: request.answers,
+    action: request.action,
   });
 
   try {

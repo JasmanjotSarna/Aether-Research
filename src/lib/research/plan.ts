@@ -34,7 +34,14 @@ export function comparisonEntities(topic: string): [string, string] | null {
 }
 
 export function extractTopic(messages: AgentMessage[]): string {
-  const lastUser = [...messages].reverse().find((message) => message.role === "user" && message.content.trim());
+  const isApprovalMessage = (content: string) =>
+    /^\s*(?:approved\s*✓?|approved\s+research\s+blueprint|yes|sure|looks\s+good|proceed)\s*$/i.test(content.trim()) ||
+    content.trim() === 'Approved ✓';
+
+  const lastUser =
+    [...messages].reverse().find((message) => message.role === "user" && message.content.trim() && !isApprovalMessage(message.content)) ||
+    [...messages].reverse().find((message) => message.role === "user" && message.content.trim());
+
   if (!lastUser) return "";
   let topic = lastUser.content.trim();
   topic = topic
