@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import type { AgentRequest, PdfRequest } from "../contract";
+import { withoutBlankMessages } from "./messages";
 
 const sourceSchema = z.object({
   id: z.string().min(1).max(24),
@@ -103,8 +104,30 @@ function summarize(error: z.ZodError): string {
   return path ? `Invalid request: ${path} — ${issue.message}` : `Invalid request: ${issue.message}`;
 }
 
+/** Drop the UI's empty placeholder messages before validation. */
+function stripBlankMessages(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) return body;
+  const record = body as Record<string, unknown>;
+  if (!Array.isArray(record.messages)) return body;
+  return { ...record, messages: withoutBlankMessages(record.messages) };
+}
+
 export function parseAgentRequest(body: unknown): ParseResult<AgentRequest> {
-  const parsed = agentSchema.safeParse(body);
+  const cleaned = stripBlankMessages(body);
+  if (
+    typeof cleaned === "object" &&
+    cleaned !== null &&
+    Array.isArray((cleaned as Record<string, unknown>).messages) &&
+    ((cleaned as Record<string, unknown>).messages as unknown[]).length === 0
+  ) {
+    return {
+      ok: false,
+      message: "No message content to send. Type a message and try again.",
+      status: 400,
+    };
+  }
+
+  const parsed = agentSchema.safeParse(cleaned);
   if (!parsed.success) return { ok: false, message: summarize(parsed.error), status: 400 };
 
   const total = parsed.data.messages.reduce((sum, message) => sum + message.content.length, 0);

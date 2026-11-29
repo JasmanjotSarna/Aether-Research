@@ -7,6 +7,7 @@ import {
   ToolName,
   ToolStatus,
 } from '@/lib/contract';
+import { withoutBlankMessages } from '@/lib/agent/messages';
 
 export interface LiveTool {
   id: string;
@@ -132,6 +133,9 @@ export function useAgentStream(options: StreamOptions = {}) {
       const requestPayload: AgentRequest = {
         ...req,
         chatId,
+        // Pending assistant placeholders have empty content; the API rejects
+        // those, and they carry no information for the model anyway.
+        messages: withoutBlankMessages(req.messages),
       };
 
       const dispatch: StreamEventHandler = (targetChatId, event) => {
